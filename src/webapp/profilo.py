@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from datetime import date
+from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.http import Http404
@@ -14,6 +15,7 @@ from servizio.models import Timbratura, VolontarioServizioMap
 from volontario.models import CertificazioneVolontarioMap
 
 from .forms import PresenzaForm, limite_modifica
+from .models import CalendarioToken
 from .reports import _local_midnight
 from .views import webapp_view
 
@@ -86,7 +88,11 @@ def _servizi(request, volontario) -> dict:
 
     prossimi = [r for r in risposte if r.fkservizio.data_ora >= now]
     prossimi.reverse()  # il più vicino per primo
+    calendario, _ = CalendarioToken.objects.get_or_create(volontario=volontario)
     return {
+        "calendario": calendario,
+        "calendario_google": "https://calendar.google.com/calendar/r?"
+        + urlencode({"cid": calendario.get_webcal_url()}),
         "prossimi": prossimi,
         "passati": [r for r in risposte if r.fkservizio.data_ora < now][:30],
     }
