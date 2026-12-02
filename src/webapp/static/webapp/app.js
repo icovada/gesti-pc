@@ -6,6 +6,31 @@ document.addEventListener("click", (event) => {
   if (dialog) dialog.showModal();
 });
 
+// Pulsanti "copia": copiano data-copy negli appunti e confermano sul pulsante.
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-copy]");
+  if (!button) return;
+  const label = button.textContent;
+  try {
+    await navigator.clipboard.writeText(button.dataset.copy);
+    button.textContent = "Copiato ✓";
+  } catch (e) {
+    window.prompt("Copia il link:", button.dataset.copy);
+    return;
+  }
+  setTimeout(() => { button.textContent = label; }, 2000);
+});
+
+// Dentro Telegram i link esterni (anche webcal://) vanno aperti fuori dalla Mini App.
+document.addEventListener("click", (event) => {
+  const link = event.target.closest("a[data-external]");
+  const g = window.GestiPC;
+  if (!link || !g || !g.inTelegram) return;
+  event.preventDefault();
+  // openLink accetta solo http(s): per webcal:// usiamo l'equivalente https.
+  g.tg.openLink(link.href.replace(/^webcal:/, "https:"));
+});
+
 // Integrazione con Telegram Mini App: tema, pulsante "indietro", espansione.
 (function () {
   const tg = window.Telegram && window.Telegram.WebApp;

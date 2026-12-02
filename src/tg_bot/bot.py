@@ -2,6 +2,7 @@ import logging
 from collections import defaultdict
 from datetime import datetime, time as dt_time, timedelta
 from enum import Enum, auto
+from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from django.utils import timezone
@@ -32,6 +33,7 @@ from django.db.models import Q
 
 from tg_bot import allertalom
 from webapp import push
+from webapp.models import CalendarioToken
 from .models import AllertaMeteoStato, LoginToken, TelegramUser
 from servizio.models import (
     ChecklistItem,
@@ -247,6 +249,8 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
                 "/uscita - Registra uscita\n"
                 "/ore - Riepilogo ore del mese\n"
                 "/nuovoservizio - Crea un nuovo servizio\n"
+                "/agenda - I tuoi prossimi impegni (14 giorni)\n"
+                "/calendario - Collega i tuoi impegni al calendario\n"
                 "/app - Apri l'app web\n"
                 "/login - Ottieni link di accesso al sito\n"
                 "/help - Mostra questo messaggio"
@@ -513,6 +517,43 @@ async def open_webapp(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         "📱 Apri GestiPC:",
         reply_markup=InlineKeyboardMarkup(
             [[InlineKeyboardButton("Apri app", web_app=WebAppInfo(url=url))]]
+        ),
+    )
+
+
+async def calendario(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Send the volunteer's personal iCal subscription link."""
+    # The link is a credential: never post it in a group.
+    if update.effective_chat.type != "private":
+        await update.message.reply_text(
+            "📅 Scrivimi in privato e usa /calendario per avere il tuo link."
+        )
+        return
+
+    volontario = await get_linked_volontario(update)
+    if not volontario:
+        return
+
+    link, _ = await CalendarioToken.objects.aget_or_create(volontario=volontario)
+    google = "https://calendar.google.com/calendar/r?" + urlencode(
+        {"cid": link.get_webcal_url()}
+    )
+    await update.message.reply_text(
+        "📅 <b>Il tuo calendario personale</b>\n\n"
+        "Abbonati a questo link dalla tua app calendario per vedere servizi "
+        "confermati, servizi in attesa di risposta (❓) e scadenze delle attività, "
+        "anche a mesi di distanza. Si aggiorna da solo.\n\n"
+        f"<code>{link.get_feed_url()}</code>\n\n"
+        "• <b>iPhone</b>: Impostazioni › Calendario › Account › Aggiungi account › "
+        "Altro › Aggiungi calendario sottoscritto, e incolla il link.\n"
+        "• <b>Google Calendar</b>: usa il pulsante qui sotto (dal computer).\n"
+        "• <b>Outlook</b>: Aggiungi calendario › Iscriviti dal Web.\n\n"
+        "⚠️ Il link è personale: non condividerlo. Puoi crearne uno nuovo "
+        "dall'app web, nella sezione Servizi del profilo.",
+        parse_mode="HTML",
+        link_preview_options=LinkPreviewOptions(is_disabled=True),
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("Aggiungi a Google Calendar", url=google)]]
         ),
     )
 
@@ -1677,6 +1718,7 @@ async def post_init(application: Application) -> None:
         BotCommand("ore", "Riepilogo ore del mese"),
         BotCommand("nuovoservizio", "Crea un nuovo servizio"),
         BotCommand("agenda", "I tuoi prossimi impegni (14 giorni)"),
+        BotCommand("calendario", "Collega i tuoi impegni al calendario"),
         BotCommand("app", "Apri l'app web"),
         BotCommand("login", "Ottieni link di accesso al sito"),
     ]
@@ -1953,6 +1995,7 @@ def create_application() -> Application:
     application.add_handler(CommandHandler("uscita", clock_out))
     application.add_handler(CommandHandler("ore", hours_summary))
     application.add_handler(CommandHandler("agenda", agenda))
+    application.add_handler(CommandHandler("calendario", calendario))
     application.add_handler(CommandHandler("login", login))
     application.add_handler(CommandHandler("app", open_webapp))
     application.add_handler(PollAnswerHandler(handle_poll_answer))

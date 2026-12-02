@@ -14,6 +14,8 @@ urlpatterns = [
         name="presenza_modifica",
     ),
     path("profilo/<slug:sezione>/", profilo.profilo, name="profilo_sezione"),
+    path("calendario/<str:token>.ics", views.calendario_feed, name="calendario_feed"),
+    path("calendario/rigenera/", views.calendario_rigenera, name="calendario_rigenera"),
     path("report/ore/", views.report_ore, name="report_ore"),
     path("auth/telegram/", views.telegram_auth, name="telegram_auth"),
     path("logout/", views.logout_view, name="logout"),

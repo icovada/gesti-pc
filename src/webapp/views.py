@@ -1,7 +1,7 @@
 import csv
 import json
 import logging
-from datetime import date
+from datetime import date, timedelta
 from functools import wraps
 from io import BytesIO
 from urllib.parse import urlencode
@@ -34,7 +34,8 @@ from servizio.timbrature import (
 from tg_bot.models import TelegramUser
 
 from . import push
-from .models import PushSubscription
+from .ical import calendario_volontario
+from .models import CalendarioToken, PushSubscription
 from .reports import CATEGORIE, hours_report, personal_hours, timbrature_periodo
 from .telegram_auth import validate_init_data
 
@@ -171,6 +172,41 @@ def home(request):
     if is_coordinatore(request.user):
         context["servizi_aperti"] = turni_aperti_per_servizio()
     return render(request, "webapp/home.html", context)
+
+
+@require_GET
+@never_cache
+def calendario_feed(request, token):
+    """Feed iCal personale: niente sessione, il token nell'URL fa da credenziale."""
+    link = get_object_or_404(
+        CalendarioToken.objects.select_related("volontario"), token=token
+    )
+    now = timezone.now()
+    # Le app aggiornano spesso: registriamo l'accesso al massimo una volta l'ora.
+    if link.last_access_at is None or now - link.last_access_at > timedelta(hours=1):
+        CalendarioToken.objects.filter(pk=link.pk).update(last_access_at=now)
+    response = HttpResponse(
+        calendario_volontario(link.volontario),
+        content_type="text/calendar; charset=utf-8",
+    )
+    response["Content-Disposition"] = 'inline; filename="impegni.ics"'
+    return response
+
+
+@require_POST
+@webapp_view
+def calendario_rigenera(request):
+    volontario = getattr(request.user, "volontario", None)
+    if volontario is not None:
+        link, created = CalendarioToken.objects.get_or_create(volontario=volontario)
+        if not created:
+            link.rigenera()
+        messages.success(
+            request,
+            "Nuovo link creato: il vecchio non funziona più. "
+            "Aggiorna l'abbonamento nella tua app calendario.",
+        )
+    return redirect("webapp:profilo_sezione", "servizi")
 
 
 @require_POST

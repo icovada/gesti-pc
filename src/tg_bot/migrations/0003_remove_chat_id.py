@@ -4,14 +4,13 @@ from django.db import migrations
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('tg_bot', '0002_alter_telegramuser_chat_id'),
+        ("tg_bot", "0002_alter_telegramuser_chat_id"),
     ]
 
     operations = [
         migrations.RemoveField(
-            model_name='telegramuser',
-            name='chat_id',
+            model_name="telegramuser",
+            name="chat_id",
         ),
     ]

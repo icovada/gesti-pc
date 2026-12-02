@@ -4,6 +4,28 @@
 <h1>Servizi</h1>
 <p class="lead">I servizi a cui hai risposto al sondaggio di disponibilità.</p>
 <section class="card">
+    <h2>Calendario</h2>
+    <p class="muted">Aggiungi i tuoi impegni all'app calendario del telefono o del computer: servizi confermati, servizi in attesa della tua risposta (❓) e scadenze delle attività. Si aggiorna da solo.</p>
+    <div class="actions">
+        <a class="btn" href="{{ calendario.get_webcal_url }}" data-external>Abbonati</a>
+        <a class="btn secondary" href="{{ calendario_google }}" target="_blank" rel="noopener" data-external>Google Calendar</a>
+        <button class="btn secondary" type="button" data-copy="{{ calendario.get_feed_url }}">Copia link</button>
+    </div>
+    <p class="muted calendar-hint">Il link è personale: non condividerlo. Google Calendar può impiegare alcune ore per mostrare le novità.
+        <button class="btn link" type="button" data-open-dialog="rigenera-calendario">Crea un nuovo link</button></p>
+    <dialog class="modal" id="rigenera-calendario">
+        <form method="post" action="{% url 'webapp:calendario_rigenera' %}">
+            {% csrf_token %}
+            <h2>Creare un nuovo link?</h2>
+            <p>Il link attuale smetterà di funzionare: dovrai abbonarti di nuovo da ogni app calendario. Fallo se pensi che qualcun altro abbia il tuo link.</p>
+            <div class="row modal-actions">
+                <button class="btn secondary" type="submit" formmethod="dialog" formnovalidate>Annulla</button>
+                <button class="btn" type="submit">Crea nuovo link</button>
+            </div>
+        </form>
+    </dialog>
+</section>
+<section class="card">
     <h2>Prossimi</h2>
     {% if prossimi %}
     <ul class="list">
