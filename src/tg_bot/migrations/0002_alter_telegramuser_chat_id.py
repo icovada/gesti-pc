@@ -4,15 +4,14 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('tg_bot', '0001_initial'),
+        ("tg_bot", "0001_initial"),
     ]
 
     operations = [
         migrations.AlterField(
-            model_name='telegramuser',
-            name='chat_id',
+            model_name="telegramuser",
+            name="chat_id",
             field=models.BigIntegerField(blank=True, null=True),
         ),
     ]

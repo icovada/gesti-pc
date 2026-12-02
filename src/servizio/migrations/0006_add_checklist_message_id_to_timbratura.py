@@ -4,15 +4,14 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('servizio', '0005_checklisttemplateitem_scheduledtask_checklistitem_and_more'),
+        ("servizio", "0005_checklisttemplateitem_scheduledtask_checklistitem_and_more"),
     ]
 
     operations = [
         migrations.AddField(
-            model_name='timbratura',
-            name='checklist_message_id',
+            model_name="timbratura",
+            name="checklist_message_id",
             field=models.BigIntegerField(blank=True, null=True),
         ),
     ]

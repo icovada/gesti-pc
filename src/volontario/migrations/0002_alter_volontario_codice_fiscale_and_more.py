@@ -7,20 +7,24 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('volontario', '0001_initial'),
+        ("volontario", "0001_initial"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
     operations = [
         migrations.AlterField(
-            model_name='volontario',
-            name='codice_fiscale',
-            field=volontario.models.CodiceFiscaleField(max_length=16, primary_key=True, serialize=False, unique=True),
+            model_name="volontario",
+            name="codice_fiscale",
+            field=volontario.models.CodiceFiscaleField(
+                max_length=16, primary_key=True, serialize=False, unique=True
+            ),
         ),
         migrations.AddConstraint(
-            model_name='volontario',
-            constraint=models.UniqueConstraint(django.db.models.functions.text.Upper('codice_fiscale'), name='unique_codice_fiscale_case_insensitive'),
+            model_name="volontario",
+            constraint=models.UniqueConstraint(
+                django.db.models.functions.text.Upper("codice_fiscale"),
+                name="unique_codice_fiscale_case_insensitive",
+            ),
         ),
     ]

@@ -6,26 +6,35 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('servizio', '0001_initial'),
+        ("servizio", "0001_initial"),
     ]
 
     operations = [
         migrations.CreateModel(
-            name='ServizioType',
+            name="ServizioType",
             fields=[
-                ('pkid', models.UUIDField(default=uuid.uuid4, primary_key=True, serialize=False)),
-                ('nome', models.CharField(max_length=150, unique=True)),
+                (
+                    "pkid",
+                    models.UUIDField(
+                        default=uuid.uuid4, primary_key=True, serialize=False
+                    ),
+                ),
+                ("nome", models.CharField(max_length=150, unique=True)),
             ],
             options={
-                'verbose_name': 'Tipo Servizio',
-                'verbose_name_plural': 'Tipi Servizio',
+                "verbose_name": "Tipo Servizio",
+                "verbose_name_plural": "Tipi Servizio",
             },
         ),
         migrations.AddField(
-            model_name='servizio',
-            name='type',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.PROTECT, to='servizio.serviziotype'),
+            model_name="servizio",
+            name="type",
+            field=models.ForeignKey(
+                blank=True,
+                null=True,
+                on_delete=django.db.models.deletion.PROTECT,
+                to="servizio.serviziotype",
+            ),
         ),
     ]

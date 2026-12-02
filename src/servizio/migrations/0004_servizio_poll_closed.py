@@ -4,15 +4,14 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('servizio', '0003_servizio_send_message'),
+        ("servizio", "0003_servizio_send_message"),
     ]
 
     operations = [
         migrations.AddField(
-            model_name='servizio',
-            name='poll_closed',
+            model_name="servizio",
+            name="poll_closed",
             field=models.BooleanField(default=False),
         ),
     ]

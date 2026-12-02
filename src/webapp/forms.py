@@ -125,7 +125,9 @@ class PresenzaForm(forms.ModelForm):
             massimo = durata_massima(servizio or self.instance.fkservizio)
             if clock_out - clock_in > massimo:
                 ore = int(massimo.total_seconds() // 3600)
-                self.add_error("clock_out", f"Questa presenza non può superare {ore} ore.")
+                self.add_error(
+                    "clock_out", f"Questa presenza non può superare {ore} ore."
+                )
                 return data
 
         if servizio is not None:
