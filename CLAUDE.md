@@ -74,6 +74,7 @@ src/
 
 **webapp** (`src/webapp/models.py`)
 - `PushSubscription` — a device's Web Push subscription, linked to a `Volontario`
+- `CalendarioToken` — secret token for a volunteer's iCal feed (regenerable)
 
 **magazzino** (`src/magazzino/models.py`)
 - `TipoDotazione` — equipment type
@@ -95,7 +96,7 @@ uv run src/manage.py runbot     # polling mode
 **Commands:** `/start` (account linking via codice fiscale), `/help`, `/profilo`,
 `/entrata` (clock in — auto-links to active Servizio), `/uscita` (clock out), `/ore`
 (month-to-date hours), `/nuovoservizio` (multi-step create-Servizio conversation),
-`/agenda` (next 14 days), `/login` (one-time web-login token), `/app` (opens the web app
+`/agenda` (next 14 days), `/calendario` (personal iCal link; private chats only), `/login` (one-time web-login token), `/app` (opens the web app
 as a Mini App; private chats only).
 
 **Callback handlers:** poll answers → `VolontarioServizioMap`; clock-in/clock-out buttons; task-start and checklist-toggle (broadcasts updates to all
@@ -160,6 +161,10 @@ requires the `servizio.view_report_ore` permission; Chart.js charts, per-volunte
   The bot's 30-min clock-in reminder and end-of-servizio clock-out reminder also go out
   as push. Notification buttons call `/app/push/azione/` with a signed token (no session).
   Push is unavailable inside Telegram's webview; on iOS only once added to the Home Screen.
+- **iCal feed** (`ical.py`): `/app/calendario/<token>.ics`, no session — the token is the
+  credential. Contains servizi answered Sì, servizi with an open poll and no answer
+  (`TENTATIVE`, ❓), and assigned `ScheduledTask` deadlines; last 90 days onward. Link shown
+  in the profile's `servizi` section (regenerate via `/app/calendario/rigenera/`).
 - Clock-in/out logic shared with the app lives in `servizio/timbrature.py`. A clock-in made
   outside the bot (app button, notification action) also sends the volunteer a Telegram
   message with the "Registra uscita" button (`tg_bot/notify.py`, background thread).
