@@ -21,13 +21,26 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = "django-insecure-8x+sawt8#f#-zm#_8v=wci)b7pn99efpf!i$-^8tu1_tcxw^(e"
+# In produzione: DJANGO_SECRET_KEY, oppure DJANGO_SECRET_KEY_FILE (file che la contiene).
+_secret_key_file = os.getenv("DJANGO_SECRET_KEY_FILE")
+if _secret_key_file:
+    SECRET_KEY = Path(_secret_key_file).read_text().strip()
+else:
+    SECRET_KEY = os.getenv(
+        "DJANGO_SECRET_KEY",
+        "django-insecure-8x+sawt8#f#-zm#_8v=wci)b7pn99efpf!i$-^8tu1_tcxw^(e",
+    )
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.getenv("DEBUG") == "True"
 
-ALLOWED_HOSTS = []
-ALLOWED_HOSTS = [os.getenv("ALLOWED_HOSTS", "*")]
+ALLOWED_HOSTS = [
+    h.strip() for h in os.getenv("ALLOWED_HOSTS", "*").split(",") if h.strip()
+]
+
+# Dietro un reverse proxy (es. nginx) che termina HTTPS e imposta X-Forwarded-Proto.
+if os.getenv("BEHIND_PROXY") == "True":
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 
 # Application definition
@@ -85,7 +98,7 @@ WSGI_APPLICATION = "gesti_pc.wsgi.application"
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
+        "NAME": os.getenv("DATABASE_PATH", BASE_DIR / "db.sqlite3"),
     }
 }
 
