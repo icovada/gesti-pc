@@ -57,6 +57,12 @@ let
     };
   };
 
+  # Config gunicorn in un file: nelle righe di ExecStart systemd interpreta i "%".
+  # Nel log di accesso: IP reale del client e schema visto dal proxy HTTPS a monte.
+  gunicornConfig = pkgs.writeText "gunicorn.conf.py" ''
+    access_log_format = '%({x-forwarded-for}i)s %(t)s "%(r)s" %(s)s %(b)s "%(a)s" proto=%({x-forwarded-proto}i)s'
+  '';
+
   # `gesti-pc-manage <comando>`: manage.py con lo stesso ambiente dei servizi.
   # Da root carica l'environmentFile e scende all'utente del servizio.
   manageScript = pkgs.writeShellScriptBin "gesti-pc-manage" ''
@@ -100,8 +106,8 @@ in
       default = "https://${cfg.hostName}";
       defaultText = lib.literalExpression ''"https://''${config.services.gesti-pc.hostName}"'';
       description = ''
-        URL base del sito (SITE_URL), usato per i link di login e la Mini App.
-        Deve essere HTTPS perché la Mini App Telegram funzioni.
+        URL base del sito (SITE_URL), usato per i link di login, i QR dei badge e la
+        Mini App. Mini App e "Accedi con Telegram" funzionano solo in HTTPS.
       '';
     };
 
@@ -180,10 +186,10 @@ in
         default = true;
         description = "Configura un virtual host nginx come reverse proxy (con i file statici).";
       };
-      enableACME = mkOption {
+      openFirewall = mkOption {
         type = types.bool;
         default = true;
-        description = "Certificato Let's Encrypt per il virtual host e redirect a HTTPS.";
+        description = "Apre nel firewall la porta 80, su cui nginx riceve dal proxy HTTPS a monte.";
       };
     };
   };
@@ -242,6 +248,7 @@ in
           "${cfg.package}/bin/gesti-pc-gunicorn"
           "--bind ${cfg.listenAddress}:${toString cfg.port}"
           "--workers ${toString cfg.workers}"
+          "--config ${gunicornConfig}"
           "--access-logfile -"
           "--no-control-socket"
         ];
@@ -267,14 +274,20 @@ in
       }
     );
 
+    networking.firewall.allowedTCPPorts = mkIf (cfg.nginx.enable && cfg.nginx.openFirewall) ([ 80 ]);
+
     services.nginx = mkIf cfg.nginx.enable {
       enable = true;
-      recommendedProxySettings = true;
       recommendedGzipSettings = lib.mkDefault true;
-      recommendedTlsSettings = lib.mkDefault true;
+      # L'HTTPS lo termina il proxy a monte: si inoltra il suo X-Forwarded-Proto
+      # (o lo schema della richiesta, se manca) così Django sa che il sito è HTTPS.
+      appendHttpConfig = ''
+        map $http_x_forwarded_proto $gesti_pc_forwarded_proto {
+          default $http_x_forwarded_proto;
+          "" $scheme;
+        }
+      '';
       virtualHosts.${cfg.hostName} = {
-        enableACME = cfg.nginx.enableACME;
-        forceSSL = cfg.nginx.enableACME;
         locations."/static/" = {
           alias = "${cfg.package}/share/gesti-pc/static/";
           extraConfig = ''
@@ -283,7 +296,13 @@ in
         };
         locations."/" = {
           proxyPass = "http://${cfg.listenAddress}:${toString cfg.port}";
-          recommendedProxySettings = true;
+          recommendedProxySettings = false;
+          extraConfig = ''
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $gesti_pc_forwarded_proto;
+          '';
         };
       };
     };

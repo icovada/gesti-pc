@@ -216,7 +216,11 @@ package ships the code, `collectstatic` output (built at build time) and two wra
 `nixosModules.default` (`nix/module.nix`) provides `services.gesti-pc`: user `gesti-pc`, state
 in `/var/lib/gesti-pc` (DB, auto-generated `secret_key`), units `gesti-pc-setup` (secret key +
 `migrate`), `gesti-pc-web` (gunicorn on 127.0.0.1:8000), `gesti-pc-bot` (`runbot`), and an
-nginx virtual host (ACME, `/static/` served from the store). Non-secret env vars go in
+nginx virtual host (`/static/` served from the store). No TLS here: HTTPS is terminated
+by an upstream proxy. nginx listens on port 80 only (opened by `nginx.openFirewall`) and
+forwards the upstream `X-Forwarded-Proto` to Django (`BEHIND_PROXY`), so `SITE_URL`
+defaults to `https://<hostName>`. The upstream proxy must send that header and the
+`Host`. gunicorn's access log shows the real client IP and `proto=` (config file in the module). Non-secret env vars go in
 `settings`, secrets (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_OIDC_CLIENT_SECRET`, `VAPID_PRIVATE_KEY`)
 in `environmentFile`. On the server, `sudo gesti-pc-manage <cmd>` runs manage.py with the
 service environment as the service user.
@@ -233,11 +237,10 @@ gesti-pc.nixosModules.default
     environmentFile = "/run/secrets/gesti-pc.env";
     settings = { TELEGRAM_SURVEY_CHAT_ID = "-100..."; VAPID_PUBLIC_KEY = "..."; };
   };
-  security.acme = { acceptTerms = true; defaults.email = "admin@example.org"; };
 }
 ```
 
-VM test of the module: `nix build .#checks.x86_64-linux.nixos`. After changing dependencies
+VM test of the module (incl. firewall, from a second VM): `nix build .#checks.x86_64-linux.nixos`. After changing dependencies
 (`uv add`), commit `uv.lock`: the flake only sees tracked files.
 
 ## Common commands

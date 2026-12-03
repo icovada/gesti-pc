@@ -5,14 +5,15 @@ self:
 pkgs.testers.runNixOSTest {
   name = "gesti-pc";
 
+  nodes.client = { };
+
   nodes.machine = {
     imports = [ self.nixosModules.default ];
 
     services.gesti-pc = {
       enable = true;
-      hostName = "localhost";
-      siteUrl = "http://localhost";
-      nginx.enableACME = false;
+      hostName = "machine";
+      extraAllowedHosts = [ "localhost" ];
       # Il bot richiede un token valido e accesso a Internet.
       bot.enable = false;
       environmentFile = "/etc/gesti-pc.env";
@@ -25,6 +26,7 @@ pkgs.testers.runNixOSTest {
   };
 
   testScript = ''
+    start_all()
     machine.wait_for_unit("gesti-pc-web.service")
     machine.wait_for_unit("nginx.service")
     machine.wait_for_open_port(8000)
@@ -36,9 +38,30 @@ pkgs.testers.runNixOSTest {
     machine.succeed("curl -sf -o /dev/null http://localhost/admin/login/")
     machine.succeed("curl -sf -o /dev/null http://localhost/static/webapp/app.css")
 
+    # Dall'esterno: porta 80 aperta, 8000 (gunicorn) e 443 chiuse.
+    client.wait_for_unit("multi-user.target")
+    client.succeed("curl -sf -o /dev/null http://machine/")
+    client.fail("curl -sf --max-time 3 http://machine:8000/")
+    client.fail("curl -sfk --max-time 3 https://machine/")
+
+
+    machine.succeed("gesti-pc-manage diffsettings | grep -F \"SITE_URL = 'https://machine'\"")
+
     machine.succeed("gesti-pc-manage check")
     machine.succeed(
       "DJANGO_SUPERUSER_PASSWORD=pw gesti-pc-manage createsuperuser --noinput --username admin --email admin@example.org"
     )
+
+    # nginx deve inoltrare a Django lo schema del proxy HTTPS a monte
+    # (X-Forwarded-Proto), non il proprio "http": lo si legge nel log di gunicorn.
+    client.succeed("curl -sf -o /dev/null -H 'X-Forwarded-Proto: https' http://machine/?da-proxy")
+    client.succeed("curl -sf -o /dev/null http://machine/?diretto")
+    machine.wait_until_succeeds(
+        "journalctl -u gesti-pc-web | grep -F '/?da-proxy' | grep -F 'proto=https'", timeout=30
+    )
+    machine.wait_until_succeeds(
+        "journalctl -u gesti-pc-web | grep -F '/?diretto' | grep -F 'proto=http'", timeout=30
+    )
+    machine.fail("journalctl -u gesti-pc-web | grep -F '/?diretto' | grep -F 'proto=https'")
   '';
 }
