@@ -1,0 +1,72 @@
+{% load static %}<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="robots" content="noindex, nofollow">
+    <title>{% if badge.attivo %}{{ volontario.nome }} {{ volontario.cognome }}{% else %}Badge non valido{% endif %} — {{ organizzazione|default:"Protezione Civile" }}</title>
+    <link rel="stylesheet" href="{% static 'webapp/app.css' %}">
+    <style>
+        .tesserino { max-width: 440px; margin: 0 auto; }
+        .org { text-align: center; color: var(--text-2); font-size: 14px; margin: 8px 0 16px; }
+        .org strong { display: block; color: var(--text); font-size: 17px; }
+        .stato {
+            display: flex; align-items: center; gap: 12px;
+            padding: 14px 16px; border-radius: var(--radius); margin-bottom: 16px;
+            font-size: 18px; font-weight: 700; color: #fff;
+        }
+        .stato.valido { background: #1a8a5f; }
+        .stato.revocato { background: #b42828; }
+        .stato small { display: block; font-size: 13px; font-weight: 400; opacity: .9; }
+        .stato svg { flex: none; }
+        .nome { font-size: 26px; margin: 0; }
+        .ruolo { color: var(--text-2); margin: 2px 0 0; }
+        .card h2 { font-size: 14px; color: var(--text-2); text-transform: uppercase; letter-spacing: .04em; }
+        .list li span:last-child { color: var(--text-3); font-size: 13px; white-space: nowrap; }
+        .verificato { text-align: center; font-size: 12px; margin-top: 8px; }
+    </style>
+</head>
+<body>
+<main class="tesserino">
+    <p class="org">Protezione Civile<strong>{{ organizzazione|default:"" }}</strong></p>
+
+    {% if badge.attivo %}
+    <div class="stato valido" role="status">
+        <svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true"><path fill="currentColor" d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>
+        <div>Badge valido<small>Volontario registrato</small></div>
+    </div>
+    {% else %}
+    <div class="stato revocato" role="alert">
+        <svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true"><path fill="currentColor" d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z"/></svg>
+        <div>Badge non valido<small>Revocato{% if badge.revocato_at %} il {{ badge.revocato_at|date:"d/m/Y" }}{% endif %}: non attesta l'appartenenza al gruppo.</small></div>
+    </div>
+    {% endif %}
+
+    <div class="card">
+        <h1 class="nome">{{ volontario.nome }} {{ volontario.cognome }}</h1>
+        <p class="ruolo">Volontario{% if organizzazione %} — {{ organizzazione }}{% endif %}</p>
+    </div>
+
+    {% if badge.attivo %}
+    <div class="card">
+        <h2>Qualifiche</h2>
+        {% if certificazioni %}
+        <ul class="list">
+            {% for c in certificazioni %}
+            <li><span>{{ c.fkcertificazione.nome }}</span><span>dal {{ c.data_conseguimento|date:"m/Y" }}</span></li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p class="muted">Nessuna qualifica registrata.</p>
+        {% endif %}
+    </div>
+    {% endif %}
+
+    {% if organizzazione.telefono %}
+    <a class="btn big" href="tel:{{ organizzazione.telefono|cut:' ' }}">Chiama l'organizzazione: {{ organizzazione.telefono }}</a>
+    {% endif %}
+
+    <p class="verificato muted">Dati aggiornati al {% now "d/m/Y H:i" %}</p>
+</main>
+</body>
+</html>

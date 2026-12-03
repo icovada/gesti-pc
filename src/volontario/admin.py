@@ -1,8 +1,15 @@
-from django.contrib import admin
+import segno
+from django.contrib import admin, messages
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404
+from django.urls import path, reverse
+from django.utils.html import format_html
+from django.utils.safestring import mark_safe
 
 from magazzino.models import Dotazione
 
 from .models import (
+    Badge,
     Certificazione,
     CertificazioneVolontarioMap,
     Oggetto,
@@ -60,6 +67,93 @@ class DotazioneInline(admin.TabularInline):
     verbose_name_plural = "Dotazioni assegnate"
 
 
+def badge_qr(badge: Badge) -> segno.QRCode:
+    # Livello di correzione M; segno lo alza da solo se non serve un QR più grande.
+    return segno.make_qr(badge.get_public_url(), error="m")
+
+
+class BadgeInline(admin.TabularInline):
+    model = Badge
+    extra = 0
+    can_delete = False
+    fields = ["link", "attivo", "created_at", "revocato_at"]
+    readonly_fields = fields
+    show_change_link = True
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description="Badge")
+    def link(self, obj):
+        return format_html('<a href="{}">{}</a>', obj.get_absolute_url(), obj.token)
+
+
+@admin.register(Badge)
+class BadgeAdmin(admin.ModelAdmin):
+    list_display = ["token", "volontario", "attivo", "created_at", "revocato_at"]
+    list_filter = ["attivo"]
+    search_fields = ["token", "volontario__nome", "volontario__cognome"]
+    list_select_related = ["volontario"]
+    fields = ["token", "volontario", "attivo", "created_at", "revocato_at", "qr_code"]
+    readonly_fields = fields
+    actions = ["revoca_badge"]
+
+    def has_add_permission(self, request):
+        # Si crea dall'elenco volontari ("Genera nuovo badge").
+        return False
+
+    def get_urls(self):
+        return [
+            path(
+                "<path:object_id>/qr.<str:formato>",
+                self.admin_site.admin_view(self.scarica_qr),
+                name="volontario_badge_qr",
+            ),
+        ] + super().get_urls()
+
+    def scarica_qr(self, request, object_id, formato):
+        if formato not in ("svg", "png") or not self.has_view_permission(request):
+            return HttpResponse(status=404)
+        badge = get_object_or_404(Badge, pk=object_id)
+        response = HttpResponse(
+            content_type="image/svg+xml" if formato == "svg" else "image/png"
+        )
+        badge_qr(badge).save(
+            response, kind=formato, scale=20 if formato == "png" else 10
+        )
+        nome = f"badge-{badge.volontario.cognome}-{badge.volontario.nome}-{badge.token}"
+        response["Content-Disposition"] = f'attachment; filename="{nome}.{formato}"'
+        return response
+
+    @admin.display(description="QR code")
+    def qr_code(self, obj):
+        if obj is None or obj.pk is None:
+            return "-"
+        qr = badge_qr(obj)
+        svg = qr.svg_inline(scale=5)
+        return format_html(
+            '<div style="background:#fff;display:inline-block;padding:8px">{}</div>'
+            '<p><a href="{}">{}</a><br>QR versione {}, correzione {}</p>'
+            '<p><a class="button" href="{}">Scarica SVG</a> '
+            '<a class="button" href="{}">Scarica PNG</a></p>',
+            mark_safe(svg),
+            obj.get_absolute_url(),
+            obj.get_public_url(),
+            qr.designator.split("-")[0],
+            qr.error,
+            reverse("admin:volontario_badge_qr", args=[obj.pk, "svg"]),
+            reverse("admin:volontario_badge_qr", args=[obj.pk, "png"]),
+        )
+
+    @admin.action(description="Revoca i badge selezionati")
+    def revoca_badge(self, request, queryset):
+        n = 0
+        for badge in queryset.filter(attivo=True):
+            badge.revoca()
+            n += 1
+        self.message_user(request, f"Badge revocati: {n}.", messages.SUCCESS)
+
+
 @admin.register(Volontario)
 class VolontarioAdmin(admin.ModelAdmin):
     list_display = [
@@ -71,7 +165,8 @@ class VolontarioAdmin(admin.ModelAdmin):
         "luogo_di_nascita",
     ]
     readonly_fields = ["data_di_nascita", "luogo_di_nascita"]
-    inlines = [CertificazioneVolontarioMapInline, DotazioneInline]
+    inlines = [CertificazioneVolontarioMapInline, DotazioneInline, BadgeInline]
+    actions = ["genera_badge"]
     autocomplete_fields = ["fkorganizzazione"]
     search_fields = ["nome", "cognome", "codice_fiscale"]
     list_filter = ["fkorganizzazione"]
@@ -89,6 +184,19 @@ class VolontarioAdmin(admin.ModelAdmin):
         if request.user.is_superuser:
             fields.append("user")
         return fields
+
+    @admin.action(description="Genera nuovo badge (revoca i precedenti)")
+    def genera_badge(self, request, queryset):
+        for volontario in queryset:
+            for vecchio in volontario.badge.filter(attivo=True):
+                vecchio.revoca()
+            Badge.objects.create(volontario=volontario)
+        self.message_user(
+            request,
+            f"Badge generati: {queryset.count()}. Il QR code si scarica da "
+            "Volontario › Badge.",
+            messages.SUCCESS,
+        )
 
 
 @admin.register(Certificazione)

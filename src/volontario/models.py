@@ -1,6 +1,10 @@
+import secrets
 from uuid import uuid4
+
 from django.conf import settings
 from django.db import models
+from django.urls import reverse
+from django.utils import timezone
 from django.db.models.functions import Upper
 from django.contrib import admin
 from django.forms import ValidationError
@@ -44,6 +48,11 @@ class CodiceFiscaleField(models.CharField):
 class Organizzazione(models.Model):
     pkid = models.UUIDField(default=uuid4, primary_key=True, null=False)
     name = models.CharField(max_length=30)
+    telefono = models.CharField(
+        max_length=30,
+        blank=True,
+        help_text="Numero di contatto mostrato sulla pagina pubblica dei badge.",
+    )
 
     class Meta:
         verbose_name = "Organizzazione"
@@ -98,6 +107,64 @@ class Volontario(models.Model):
     def luogo_di_nascita(self):
         cf: CodiceFiscale = self.codice_fiscale  # type: ignore
         return f"{cf.birth_place}, {cf.birth_province}"
+
+
+# Alfabeto di Crockford (base32 senza I, L, O, U): niente caratteri ambigui se il
+# codice va letto o digitato a mano, e tutto maiuscolo così l'URL nel QR code può
+# usare la modalità alfanumerica (QR più piccolo e più facile da leggere).
+BADGE_ALFABETO = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+BADGE_LUNGHEZZA = 10  # 50 bit casuali
+
+
+def _nuovo_badge_token() -> str:
+    return "".join(secrets.choice(BADGE_ALFABETO) for _ in range(BADGE_LUNGHEZZA))
+
+
+class Badge(models.Model):
+    """Tesserino di un volontario, con un QR code verso una pagina pubblica.
+
+    La pagina è accessibile senza login (la consultano i soccorritori): il token
+    nell'URL non è indovinabile. Un badge perso si revoca; la pagina allora
+    mostra che non è più valido.
+    """
+
+    token = models.CharField(
+        max_length=BADGE_LUNGHEZZA,
+        unique=True,
+        default=_nuovo_badge_token,
+        editable=False,
+    )
+    volontario = models.ForeignKey(
+        Volontario, on_delete=models.CASCADE, related_name="badge"
+    )
+    attivo = models.BooleanField(default=True)
+    created_at = models.DateTimeField("creato il", auto_now_add=True)
+    revocato_at = models.DateTimeField("revocato il", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "Badge"
+        verbose_name_plural = "Badge"
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.token} — {self.volontario.nome} {self.volontario.cognome}"
+
+    def get_absolute_url(self) -> str:
+        return reverse("badge_pubblico", args=[self.token])
+
+    def get_public_url(self) -> str:
+        """URL completo, in maiuscolo: è quello da codificare nel QR code."""
+        return f"{settings.SITE_URL.rstrip('/')}{self.get_absolute_url()}".upper()
+
+    def revoca(self) -> None:
+        self.attivo = False
+        self.revocato_at = timezone.now()
+        self.save(update_fields=["attivo", "revocato_at"])
+
+
+def normalizza_badge_token(token: str) -> str:
+    """Corregge gli errori tipici di chi digita il codice a mano (O→0, I/L→1)."""
+    return token.upper().translate(str.maketrans("OIL", "011"))
 
 
 class TipoOggetto(models.Model):

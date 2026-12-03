@@ -19,6 +19,7 @@ from django.contrib import admin
 from django.urls import include, path
 
 from tg_bot.views import telegram_callback, telegram_login, token_login
+from volontario.views import badge_pubblico
 from webapp.views import landing
 
 urlpatterns = [
@@ -28,4 +29,7 @@ urlpatterns = [
     path("auth/login/<str:token>/", token_login, name="token_login"),
     path("login/", telegram_login, name="login"),
     path("auth/telegram/callback/", telegram_callback, name="telegram_callback"),
+    # Badge (QR code): URL maiuscolo nel QR, minuscolo se digitato a mano.
+    path("QR/<str:token>", badge_pubblico, name="badge_pubblico"),
+    path("qr/<str:token>", badge_pubblico),
 ]

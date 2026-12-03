@@ -55,6 +55,12 @@ src/
 - `Certificazione` / `CertificazioneVolontarioMap` — certifications and their M2M mapping
 - `TipoOggetto` / `Oggetto` — generic objects owned by the org
 - `TipoVeicolo` / `Veicolo` — vehicles (PK = targa/plate)
+- `Badge` — a volunteer's ID badge; its 10-char Crockford-base32 `token` is the public QR URL
+  `/QR/<token>` (uppercase so the QR uses alphanumeric mode → version 2, 25×25). Generated via
+  the "Genera nuovo badge" action on Volontario (revokes older ones); QR SVG/PNG downloaded
+  from the Badge admin page (`segno`). The public page (`volontario/views.py`) needs no login
+  and shows only name, organization, qualifications and `Organizzazione.telefono`; revoked
+  badges answer 410 "Badge non valido".
 
 **servizio** (`src/servizio/models.py`)
 - `Servizio` — an event volunteers sign up for; on save, sends a Telegram availability poll
@@ -125,7 +131,7 @@ last-notified levels are stored in `AllertaMeteoStato` to avoid duplicate messag
 - One-time token link from `/login` in the bot (`/auth/login/<token>/`).
 - Inside the Telegram Mini App, `initData` login (see below).
 All land on the web app (or the `?next=` page given to `/login/`).
-Routes: `/`, `/admin/`, `/app/`, `/login/`, `/auth/telegram/callback/`, `/auth/login/<token>/`.
+Routes: `/`, `/QR/<token>` (public badge page, also `/qr/`), `/admin/`, `/app/`, `/login/`, `/auth/telegram/callback/`, `/auth/login/<token>/`.
 
 ## Web app (`src/webapp/`)
 
