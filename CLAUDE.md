@@ -25,7 +25,7 @@ messages are in **Italian** (locale `it-it`, timezone `Europe/Rome`).
 - **Package manager: `uv`** (`uv.lock`). Use `uv run`, `uv add`, etc.
 - **Linter/formatter: `ruff`**
 - **Database: SQLite** (`src/db.sqlite3`)
-- No Docker, no CI workflows yet.
+- **Nix flake** for NixOS deployment (`flake.nix`, `nix/`); no Docker, no CI workflows yet.
 
 ## Layout
 
@@ -184,10 +184,47 @@ requires the `servizio.view_report_ore` permission; Chart.js charts + CSV export
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | Web Push keys, from `manage.py genvapid`; empty disables push. Never rotate (existing devices stop receiving) |
 | `VAPID_SUBJECT` | Contact for push services (`mailto:` or `https:`) |
 | `DEBUG` | `"True"` to enable Django debug |
+| `DJANGO_SECRET_KEY` / `DJANGO_SECRET_KEY_FILE` | Django secret key, or a file holding it (production); dev falls back to an insecure key |
+| `DATABASE_PATH` | SQLite file (default `src/db.sqlite3`) |
+| `BEHIND_PROXY` | `"True"` behind a reverse proxy that sets `X-Forwarded-Proto` (enables `SECURE_PROXY_SSL_HEADER`) |
 | `ALLOWED_HOSTS` | Comma-separated hosts (default `*`) |
 | `STATIC_ROOT` / `MEDIA_ROOT` | File dirs |
 
 See `.env.example`.
+
+## NixOS deployment
+
+`flake.nix` builds the app with **uv2nix** (Python deps straight from `uv.lock`; sdist-only
+packages missing a declared build system need an entry in `buildSystemOverrides`). The
+package ships the code, `collectstatic` output (built at build time) and two wrappers:
+`gesti-pc-manage` (manage.py) and `gesti-pc-gunicorn`.
+
+`nixosModules.default` (`nix/module.nix`) provides `services.gesti-pc`: user `gesti-pc`, state
+in `/var/lib/gesti-pc` (DB, auto-generated `secret_key`), units `gesti-pc-setup` (secret key +
+`migrate`), `gesti-pc-web` (gunicorn on 127.0.0.1:8000), `gesti-pc-bot` (`runbot`), and an
+nginx virtual host (ACME, `/static/` served from the store). Non-secret env vars go in
+`settings`, secrets (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_OIDC_CLIENT_SECRET`, `VAPID_PRIVATE_KEY`)
+in `environmentFile`. On the server, `sudo gesti-pc-manage <cmd>` runs manage.py with the
+service environment as the service user.
+
+```nix
+# flake.nix of the NixOS host
+inputs.gesti-pc.url = "github:icovada/gesti-pc";
+# nixosConfigurations.<host>.modules:
+gesti-pc.nixosModules.default
+{
+  services.gesti-pc = {
+    enable = true;
+    hostName = "pc.example.org";
+    environmentFile = "/run/secrets/gesti-pc.env";
+    settings = { TELEGRAM_SURVEY_CHAT_ID = "-100..."; VAPID_PUBLIC_KEY = "..."; };
+  };
+  security.acme = { acceptTerms = true; defaults.email = "admin@example.org"; };
+}
+```
+
+VM test of the module: `nix build .#checks.x86_64-linux.nixos`. After changing dependencies
+(`uv add`), commit `uv.lock`: the flake only sees tracked files.
 
 ## Common commands
 
