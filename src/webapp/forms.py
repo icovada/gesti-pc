@@ -216,9 +216,7 @@ class ServizioForm(forms.ModelForm):
             ),
         }
         widgets = {
-            "nome": forms.TextInput(
-                attrs={"placeholder": "Es. Pillola Taglio"}
-            ),
+            "nome": forms.TextInput(attrs={"placeholder": "Es. Pillola Taglio"}),
             "data_ora": DateTimeLocalInput(),
             "data_ora_fine": DateTimeLocalInput(),
             "poll_close_date": DateTimeLocalInput(),

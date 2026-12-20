@@ -102,11 +102,13 @@
 </section>
 {% endif %}
 
+{% if user.is_staff %}
 <section class="card">
     <ul class="list">
         <li><a href="{% url 'webapp:servizio_nuovo' %}">Crea un nuovo servizio</a><span class="muted">›</span></li>
     </ul>
 </section>
+{% endif %}
 
 <div class="tiles">
     <div class="tile">

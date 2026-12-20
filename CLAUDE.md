@@ -107,7 +107,7 @@ uv run src/manage.py runbot     # polling mode
 
 **Commands:** `/start` (account linking via codice fiscale), `/help`, `/profilo`,
 `/entrata` (clock in — auto-links to active Servizio), `/uscita` (clock out), `/ore`
-(month-to-date hours), `/nuovoservizio` (multi-step create-Servizio conversation),
+(month-to-date hours), `/nuovoservizio` (multi-step create-Servizio conversation; staff users only),
 `/agenda` (next 14 days), `/calendario` (personal iCal link; private chats only), `/login` (one-time web-login token), `/app` (opens the web app
 as a Mini App; private chats only).
 
@@ -153,7 +153,7 @@ presence — must be linked to a `Servizio`, or to one of their `Incarico` — o
 near the chosen servizio), members of the `Coordinatore` group see the servizi with volunteers
 still clocked in on `/app/` and can terminate one (`/app/servizi/<pk>/termina/`, confirmation
 `<dialog>`): everyone is clocked out, the servizio ends now and each volunteer gets a Telegram
-message; `/app/servizi/nuovo/` (any linked volunteer creates a `Servizio` — name, type, start,
+message; `/app/servizi/nuovo/` (staff users — `is_staff` — create a `Servizio` — name, type, start,
 optional end and poll closing; the post_save signal sends the poll, like `/nuovoservizio`;
 linked from home and the profile's `servizi` section; form `ServizioForm`),
 `/app/report/ore/` (hours report,

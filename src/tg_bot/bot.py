@@ -560,10 +560,23 @@ async def calendario(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     )
 
 
+def _can_create_servizio(volontario: Volontario) -> bool:
+    """Only staff users can create a Servizio."""
+    user = volontario.user
+    return user is not None and user.is_staff
+
+
 async def nuovo_servizio(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     """Start the new service creation flow."""
     volontario = await get_linked_volontario(update)
     if not volontario:
+        return ConversationHandler.END
+
+    if not await sync_to_async(_can_create_servizio)(volontario):
+        await update.message.reply_text(
+            "❌ Solo lo staff può creare servizi.\n"
+            "Chiedi a un responsabile se ti serve."
+        )
         return ConversationHandler.END
 
     # Build inline keyboard with existing types + "Nuovo tipo"

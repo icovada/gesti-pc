@@ -453,8 +453,18 @@ class ServizioNuovoTests(WebappTestCase):
 
     def setUp(self):
         super().setUp()
+        self.user.is_staff = True
+        self.user.save()
         self.client.force_login(self.user)
         self.inizio = timezone.localtime() + timedelta(days=2)
+
+    def test_requires_staff(self):
+        self.user.is_staff = False
+        self.user.save()
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+        home = self.client.get(reverse("webapp:home"))
+        self.assertNotContains(home, reverse("webapp:servizio_nuovo"))
 
     def post(self, **extra):
         data = {
@@ -524,7 +534,7 @@ class ServizioNuovoTests(WebappTestCase):
         self.assertFalse(Servizio.objects.exists())
 
     def test_requires_volontario(self):
-        senza = User.objects.create_user(username="admin2")
+        senza = User.objects.create_user(username="admin2", is_staff=True)
         self.client.force_login(senza)
         response = self.client.get(self.url)
         self.assertRedirects(response, reverse("webapp:home"))

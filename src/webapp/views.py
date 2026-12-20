@@ -388,7 +388,9 @@ def _timbrature_xlsx(start: date, end: date) -> HttpResponse:
 
 @webapp_view
 def servizio_nuovo(request):
-    """Un volontario crea un servizio; il sondaggio parte dal segnale di `Servizio`."""
+    """Lo staff crea un servizio; il sondaggio parte dal segnale di `Servizio`."""
+    if not request.user.is_staff:
+        return render(request, "webapp/forbidden.html", status=403)
     if getattr(request.user, "volontario", None) is None:
         messages.error(request, "Il tuo utente non è associato a un volontario.")
         return redirect("webapp:home")
