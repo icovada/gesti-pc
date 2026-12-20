@@ -5,6 +5,7 @@ from magazzino.models import RequisitoServizioType, volontario_ha_dotazioni_per_
 from .models import (
     ChecklistItem,
     ChecklistTemplateItem,
+    Incarico,
     ScheduledTask,
     Servizio,
     ServizioType,
@@ -85,6 +86,7 @@ class TimbraturaAdmin(admin.ModelAdmin):
         "duration_display",
         "fkservizio",
         "fkscheduled_task",
+        "fkincarico",
         "inserita_manualmente",
         "modificata_at",
     ]
@@ -94,6 +96,13 @@ class TimbraturaAdmin(admin.ModelAdmin):
         ("modificata_at", admin.EmptyFieldListFilter),
         "fkservizio",
         "fkscheduled_task",
+        "fkincarico",
+    ]
+    list_select_related = [
+        "fkvolontario",
+        "fkservizio",
+        "fkscheduled_task",
+        "fkincarico",
     ]
     search_fields = ["fkvolontario__nome", "fkvolontario__cognome"]
     raw_id_fields = ["fkvolontario", "fkservizio", "fkscheduled_task"]
@@ -107,6 +116,14 @@ class TimbraturaAdmin(admin.ModelAdmin):
         return f"{hours}h {minutes}m"
 
     duration_display.short_description = "Durata"
+
+
+@admin.register(Incarico)
+class IncaricoAdmin(admin.ModelAdmin):
+    list_display = ["nome", "attivo"]
+    list_filter = ["attivo"]
+    search_fields = ["nome"]
+    filter_horizontal = ["volontari", "gruppi"]
 
 
 class ChecklistItemInline(admin.TabularInline):

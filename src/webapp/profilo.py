@@ -123,7 +123,7 @@ def _ore(request, volontario) -> dict:
             clock_in__gte=_local_midnight(date(anno, 1, 1)),
             clock_in__lt=_local_midnight(date(anno + 1, 1, 1)),
         )
-        .select_related("fkservizio", "fkscheduled_task")
+        .select_related("fkservizio", "fkscheduled_task", "fkincarico")
         .order_by("-clock_in")
     )
     mesi: dict[int, dict] = {}
@@ -196,7 +196,9 @@ def presenza_modifica(request, pk):
     if volontario is None:
         raise Http404
     entry = get_object_or_404(
-        Timbratura.objects.select_related("fkservizio", "fkscheduled_task"),
+        Timbratura.objects.select_related(
+            "fkservizio", "fkscheduled_task", "fkincarico"
+        ),
         pk=pk,
         fkvolontario=volontario,
     )

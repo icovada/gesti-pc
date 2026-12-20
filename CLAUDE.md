@@ -69,7 +69,10 @@ src/
 - `ChecklistTemplateItem` — template checklist items for a service type
 - `ScheduledTask` — a task with a deadline and assigned volunteers
 - `ChecklistItem` — checklist item for a `ScheduledTask` (tracks who/when completed)
-- `Timbratura` — clock in/out entry; links to a `Servizio` or a `ScheduledTask`; `inserita_manualmente`
+- `Incarico` — a standing role (e.g. warehouse management), assigned to volunteers directly or
+  via Django groups (`Incarico.per_volontario()`); volunteers log time against it any time
+- `Timbratura` — clock in/out entry; links to at most one of `Servizio`, `ScheduledTask` or
+  `Incarico` (`attivita` gives the linked name); `inserita_manualmente`
   / `modificata_at` flag entries a volunteer added or corrected from the web app
 
 **tg_bot** (`src/tg_bot/models.py`)
@@ -136,12 +139,13 @@ Routes: `/`, `/QR/<token>` (public badge page, also `/qr/`), `/admin/`, `/app/`,
 ## Web app (`src/webapp/`)
 
 Server-rendered Django templates, mobile-first, usable both in a browser and as a
-**Telegram Mini App**. Pages: `/app/` (clock in/out, notification setup, personal hours), `/app/profilo/<sezione>/`
+**Telegram Mini App**. Pages: `/app/` (clock in/out — volunteers with an `Incarico` can pick it when clocking in —,
+notification setup, personal hours), `/app/profilo/<sezione>/`
 (the volunteer's own data, one page per section with a side menu that becomes a scrollable
 tab bar on phones: `dati`, `dotazioni`, `formazione`, `servizi`, `ore`; see `profilo.py`, add a
 section to `SEZIONI` + `_LOADERS` + a template in `templates/webapp/profilo/`),
 `/app/profilo/ore/nuova/` and `/app/profilo/ore/<pk>/modifica/` (volunteers add a forgotten
-presence — must be linked to a `Servizio` — or correct their own entries; rules in
+presence — must be linked to a `Servizio`, or to one of their `Incarico` — or correct their own entries; rules in
 `webapp/forms.py`: last 60 days only, no future times, max 24h, no overlaps, times must fall
 near the chosen servizio), members of the `Coordinatore` group see the servizi with volunteers
 still clocked in on `/app/` and can terminate one (`/app/servizi/<pk>/termina/`, confirmation

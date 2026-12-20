@@ -12,7 +12,7 @@ from tg_bot.notify import (
 )
 from volontario.models import Volontario
 
-from .models import Servizio, Timbratura
+from .models import Incarico, Servizio, Timbratura
 
 
 class TimbraturaError(Exception):
@@ -48,18 +48,26 @@ def turno_aperto(volontario: Volontario) -> Timbratura | None:
 
 
 def registra_entrata(
-    volontario: Volontario, servizio: Servizio | None = None
+    volontario: Volontario,
+    servizio: Servizio | None = None,
+    incarico: Incarico | None = None,
 ) -> Timbratura:
-    """Apre una timbratura, collegata al servizio indicato o a quello in corso."""
+    """Apre una timbratura, collegata all'incarico indicato, al servizio indicato
+    o a quello in corso."""
     aperta = turno_aperto(volontario)
     if aperta:
         raise TimbraturaError(
             "Hai già un'entrata aperta dalle "
             f"{timezone.localtime(aperta.clock_in):%H:%M del %d/%m/%Y}."
         )
-    entry = Timbratura.objects.create(
-        fkvolontario=volontario, fkservizio=servizio or servizio_in_corso()
-    )
+    if incarico is not None:
+        if not Incarico.per_volontario(volontario).filter(pk=incarico.pk).exists():
+            raise TimbraturaError("Questo incarico non ti è assegnato.")
+        entry = Timbratura.objects.create(fkvolontario=volontario, fkincarico=incarico)
+    else:
+        entry = Timbratura.objects.create(
+            fkvolontario=volontario, fkservizio=servizio or servizio_in_corso()
+        )
     # Le entrate dal bot hanno già il loro messaggio; quelle dall'app o dalle
     # notifiche ricevono in chat il pulsante per registrare l'uscita.
     transaction.on_commit(lambda: invia_messaggio_entrata_background(entry.pk))

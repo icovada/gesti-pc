@@ -1,6 +1,7 @@
 import csv
 import json
 import logging
+import uuid
 from datetime import date, timedelta
 from functools import wraps
 from io import BytesIO
@@ -22,7 +23,7 @@ from django.views.decorators.http import require_GET, require_POST
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
-from servizio.models import Servizio
+from servizio.models import Incarico, Servizio
 from servizio.timbrature import (
     TimbraturaError,
     registra_entrata,
@@ -169,6 +170,7 @@ def home(request):
         context.update(personal_hours(volontario, timezone.localdate()))
         if context["turno_aperto"] is None:
             context["servizio_in_corso"] = servizio_in_corso()
+            context["incarichi"] = list(Incarico.per_volontario(volontario))
     if is_coordinatore(request.user):
         context["servizi_aperti"] = turni_aperti_per_servizio()
     return render(request, "webapp/home.html", context)
@@ -318,7 +320,7 @@ def _timbrature_xlsx(start: date, end: date) -> HttpResponse:
     """Tutte le timbrature del periodo, una per riga."""
     timbrature = (
         timbrature_periodo(start, end)
-        .select_related("fkvolontario", "fkservizio", "fkscheduled_task")
+        .select_related("fkvolontario", "fkservizio", "fkscheduled_task", "fkincarico")
         .order_by("clock_in")
     )
     wb = Workbook()
@@ -334,6 +336,7 @@ def _timbrature_xlsx(start: date, end: date) -> HttpResponse:
             "Ore",
             "Servizio",
             "Attività programmata",
+            "Incarico",
             "Note",
             "Inserita a mano",
             "Modificata a mano il",
@@ -351,18 +354,19 @@ def _timbrature_xlsx(start: date, end: date) -> HttpResponse:
                 round(ore, 2) if ore is not None else None,
                 t.fkservizio.nome if t.fkservizio else "",
                 t.fkscheduled_task.nome if t.fkscheduled_task else "",
+                t.fkincarico.nome if t.fkincarico else "",
                 t.notes,
                 "Sì" if t.inserita_manualmente else "No",
                 _excel_datetime(t.modificata_at),
             ]
         )
 
-    for col in ("D", "E", "K"):
+    for col in ("D", "E", "L"):
         for cell in ws[col][1:]:
             cell.number_format = "DD/MM/YYYY HH:MM"
     for cell in ws["F"][1:]:
         cell.number_format = "0.00"
-    widths = [18, 16, 16, 17, 17, 8, 30, 30, 40, 15, 20]
+    widths = [18, 16, 16, 17, 17, 8, 30, 30, 30, 40, 15, 20]
     for i, width in enumerate(widths, start=1):
         ws.column_dimensions[get_column_letter(i)].width = width
     ws.freeze_panes = "A2"
@@ -378,6 +382,20 @@ def _timbrature_xlsx(start: date, end: date) -> HttpResponse:
 
 
 # --- Timbratura dall'app ------------------------------------------------------
+
+
+def _incarico_scelto(volontario, valore: str | None) -> Incarico | None:
+    """L'incarico scelto nel modulo di entrata, se assegnato al volontario."""
+    if not valore:
+        return None
+    try:
+        pk = uuid.UUID(valore)
+    except ValueError:
+        pk = None
+    incarico = Incarico.per_volontario(volontario).filter(pk=pk).first() if pk else None
+    if incarico is None:
+        raise TimbraturaError("Questo incarico non ti è assegnato.")
+    return incarico
 
 
 @require_POST
@@ -398,8 +416,9 @@ def timbra(request):
                 f"· durata {minutes // 60}h {minutes % 60:02d}m. Grazie!",
             )
         else:
-            entry = registra_entrata(volontario)
-            dove = f" per «{entry.fkservizio.nome}»" if entry.fkservizio_id else ""
+            incarico = _incarico_scelto(volontario, request.POST.get("incarico"))
+            entry = registra_entrata(volontario, incarico=incarico)
+            dove = f" per «{entry.attivita}»" if entry.attivita else ""
             messages.success(
                 request,
                 f"Entrata registrata alle {timezone.localtime(entry.clock_in):%H:%M}"

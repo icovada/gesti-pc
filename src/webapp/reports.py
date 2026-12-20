@@ -26,6 +26,7 @@ MESI = [
 CATEGORIE = [
     ("servizio", "Servizi"),
     ("attivita", "Attività programmate"),
+    ("incarico", "Incarichi"),
     ("altro", "Altro"),
 ]
 
@@ -35,6 +36,8 @@ def _categoria(t: Timbratura) -> str:
         return "servizio"
     if t.fkscheduled_task_id:
         return "attivita"
+    if t.fkincarico_id:
+        return "incarico"
     return "altro"
 
 
@@ -104,6 +107,7 @@ def hours_report(start: date, end: date) -> ReportOre:
             "clock_out",
             "fkservizio_id",
             "fkscheduled_task_id",
+            "fkincarico_id",
             "fkvolontario__codice_fiscale",
             "fkvolontario__nome",
             "fkvolontario__cognome",
@@ -178,9 +182,9 @@ def personal_hours(volontario, today: date) -> dict:
         "turno_aperto": Timbratura.objects.filter(
             fkvolontario=volontario, clock_out__isnull=True
         )
-        .select_related("fkservizio", "fkscheduled_task")
+        .select_related("fkservizio", "fkscheduled_task", "fkincarico")
         .first(),
         "ultime": Timbratura.objects.filter(fkvolontario=volontario)
-        .select_related("fkservizio", "fkscheduled_task")
+        .select_related("fkservizio", "fkscheduled_task", "fkincarico")
         .order_by("-clock_in")[:5],
     }

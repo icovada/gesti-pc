@@ -3,10 +3,10 @@
 <h1>{% if entry %}Modifica presenza{% else %}Aggiungi presenza{% endif %}</h1>
 <p class="lead">
     {% if entry %}
-    {% if entry.fkservizio %}{{ entry.fkservizio.nome }}{% elif entry.fkscheduled_task %}{{ entry.fkscheduled_task.nome }}{% else %}Attività generica{% endif %}
+    {{ entry.attivita|default:"Attività generica" }}
     · le correzioni vengono segnalate ai responsabili.
     {% else %}
-    Hai dimenticato di timbrare? Registra qui la tua presenza a un servizio.
+    Hai dimenticato di timbrare? Registra qui la tua presenza a un servizio{% if form.fields.fkincarico %} o a un incarico{% endif %}.
     {% endif %}
 </p>
 

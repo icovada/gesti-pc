@@ -14,11 +14,12 @@ from django.urls import reverse
 from django.utils import timezone
 from openpyxl import load_workbook
 
-from servizio.models import ScheduledTask, Servizio, Timbratura
+from servizio.models import Incarico, ScheduledTask, Servizio, Timbratura
 from tg_bot.models import TelegramUser
 from volontario.models import Volontario
 
-from .reports import hours_report, month_range
+from .forms import PresenzaForm
+from .reports import _categoria, hours_report, month_range
 from .telegram_auth import validate_init_data
 from .views import XLSX_CONTENT_TYPE, _parse_range
 
@@ -323,3 +324,119 @@ class ParseRangeTests(TestCase):
             _parse_range({"da": "2026-03-01", "a": "2026-01-01"}, self.today)[2], "12m"
         )
         self.assertEqual(_parse_range({"da": "x", "a": "y"}, self.today)[2], "12m")
+
+
+class IncaricoTests(WebappTestCase):
+    def setUp(self):
+        super().setUp()
+        self.magazzino = Incarico.objects.create(nome="Gestione magazzino")
+        self.client.force_login(self.user)
+
+    def form(self, **data):
+        return PresenzaForm(data, volontario=self.volontario)
+
+    def test_per_volontario_direct_group_and_inactive(self):
+        self.assertFalse(Incarico.per_volontario(self.volontario).exists())
+        self.magazzino.volontari.add(self.volontario)
+        self.assertEqual(
+            list(Incarico.per_volontario(self.volontario)), [self.magazzino]
+        )
+
+        gruppo = Group.objects.create(name="Magazzinieri")
+        self.user.groups.add(gruppo)
+        radio = Incarico.objects.create(nome="Radio")
+        radio.gruppi.add(gruppo)
+        # Assegnato sia direttamente sia tramite gruppo: compare una volta sola.
+        self.magazzino.gruppi.add(gruppo)
+        self.assertEqual(
+            list(Incarico.per_volontario(self.volontario)), [self.magazzino, radio]
+        )
+
+        radio.attivo = False
+        radio.save()
+        self.assertEqual(
+            list(Incarico.per_volontario(self.volontario)), [self.magazzino]
+        )
+
+    def test_per_volontario_without_user(self):
+        senza_utente = Volontario.objects.create(
+            codice_fiscale=OTHER_CF, nome="Luigi", cognome="Verdi"
+        )
+        self.magazzino.volontari.add(senza_utente)
+        self.assertEqual(list(Incarico.per_volontario(senza_utente)), [self.magazzino])
+
+    def test_form_hides_incarico_without_assignment(self):
+        form = self.form()
+        self.assertNotIn("fkincarico", form.fields)
+        self.assertTrue(form.fields["fkservizio"].required)
+
+    def test_form_accepts_incarico_without_servizio(self):
+        self.magazzino.volontari.add(self.volontario)
+        inizio = timezone.localtime() - timedelta(days=3)
+        form = self.form(
+            fkincarico=self.magazzino.pk,
+            clock_in=inizio.strftime("%Y-%m-%dT%H:%M"),
+            clock_out=(inizio + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M"),
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        entry = form.save()
+        self.assertEqual(entry.fkincarico, self.magazzino)
+        self.assertIsNone(entry.fkservizio)
+        self.assertTrue(entry.inserita_manualmente)
+        self.assertEqual(entry.attivita, "Gestione magazzino")
+
+    def test_form_requires_exactly_one_link(self):
+        self.magazzino.volontari.add(self.volontario)
+        now = timezone.now()
+        servizio = Servizio.objects.create(
+            nome="Sagra", data_ora=now - timedelta(hours=3), send_message=False
+        )
+        orari = {
+            "clock_in": timezone.localtime(now - timedelta(hours=3)).strftime(
+                "%Y-%m-%dT%H:%M"
+            ),
+            "clock_out": timezone.localtime(now - timedelta(hours=1)).strftime(
+                "%Y-%m-%dT%H:%M"
+            ),
+        }
+        for scelta in (
+            {},
+            {"fkincarico": self.magazzino.pk, "fkservizio": servizio.pk},
+        ):
+            form = self.form(**orari, **scelta)
+            self.assertFalse(form.is_valid())
+            self.assertIn("Scegli un servizio o un incarico.", form.non_field_errors())
+
+    def test_form_rejects_unassigned_incarico(self):
+        self.magazzino.volontari.add(self.volontario)
+        altro = Incarico.objects.create(nome="Radio")
+        inizio = timezone.localtime() - timedelta(days=1)
+        form = self.form(
+            fkincarico=altro.pk,
+            clock_in=inizio.strftime("%Y-%m-%dT%H:%M"),
+            clock_out=(inizio + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M"),
+        )
+        self.assertFalse(form.is_valid())
+        self.assertIn("fkincarico", form.errors)
+
+    def test_timbra_with_incarico(self):
+        self.magazzino.volontari.add(self.volontario)
+        home = self.client.get(reverse("webapp:home"))
+        self.assertContains(home, "Gestione magazzino")
+
+        self.client.post(
+            reverse("webapp:timbra"),
+            {"azione": "entrata", "incarico": str(self.magazzino.pk)},
+        )
+        entry = Timbratura.objects.get(fkvolontario=self.volontario)
+        self.assertEqual(entry.fkincarico, self.magazzino)
+        self.assertIsNone(entry.fkservizio)
+        self.assertEqual(_categoria(entry), "incarico")
+
+    def test_timbra_rejects_unassigned_incarico(self):
+        for valore in (str(self.magazzino.pk), "non-un-uuid"):
+            response = self.client.post(
+                reverse("webapp:timbra"), {"azione": "entrata", "incarico": valore}
+            )
+            self.assertRedirects(response, reverse("webapp:home"))
+        self.assertFalse(Timbratura.objects.exists())

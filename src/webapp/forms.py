@@ -4,7 +4,7 @@ from django import forms
 from django.db.models import Q
 from django.utils import timezone
 
-from servizio.models import Servizio, Timbratura
+from servizio.models import Incarico, Servizio, Timbratura
 
 # Oltre questo limite le presenze si correggono solo dall'admin.
 GIORNI_MODIFICABILI = 60
@@ -55,15 +55,16 @@ class DateTimeLocalInput(forms.DateTimeInput):
 class PresenzaForm(forms.ModelForm):
     """Presenza inserita o corretta dal volontario.
 
-    Le nuove presenze devono essere collegate a un servizio; nella modifica si
-    cambiano solo orari e note.
+    Le nuove presenze devono essere collegate a un servizio o a un incarico
+    assegnato al volontario; nella modifica si cambiano solo orari e note.
     """
 
     class Meta:
         model = Timbratura
-        fields = ["fkservizio", "clock_in", "clock_out", "notes"]
+        fields = ["fkservizio", "fkincarico", "clock_in", "clock_out", "notes"]
         labels = {
             "fkservizio": "Servizio",
+            "fkincarico": "Incarico",
             "clock_in": "Entrata",
             "clock_out": "Uscita",
             "notes": "Note",
@@ -83,6 +84,7 @@ class PresenzaForm(forms.ModelForm):
             # Il modello propone "adesso": qui gli orari vengono dal servizio scelto.
             self.initial["clock_in"] = None
 
+        incarichi = Incarico.per_volontario(volontario) if self.nuova else None
         if self.nuova:
             self.fields["fkservizio"] = ServizioChoiceField(
                 queryset=servizi_selezionabili(),
@@ -91,6 +93,18 @@ class PresenzaForm(forms.ModelForm):
             )
         else:
             del self.fields["fkservizio"]
+        if incarichi is not None and incarichi.exists():
+            # Chi ha un incarico può registrare la presenza su quello, senza servizio.
+            self.fields["fkservizio"].required = False
+            self.fields["fkservizio"].empty_label = "Nessun servizio"
+            self.fields["fkincarico"] = forms.ModelChoiceField(
+                queryset=incarichi,
+                required=False,
+                label="Oppure incarico",
+                empty_label="Nessun incarico",
+            )
+        else:
+            del self.fields["fkincarico"]
 
         # L'uscita si può lasciare vuota solo sul turno ancora aperto.
         self.fields["clock_out"].required = not (
@@ -118,6 +132,14 @@ class PresenzaForm(forms.ModelForm):
                 "un responsabile."
             )
         servizio = data.get("fkservizio")
+        scelta_valida = not ({"fkservizio", "fkincarico"} & self.errors.keys())
+        if (
+            self.nuova
+            and "fkincarico" in self.fields
+            and scelta_valida
+            and (servizio is None) == (data.get("fkincarico") is None)
+        ):
+            raise forms.ValidationError("Scegli un servizio o un incarico.")
         if clock_out is not None:
             if clock_out <= clock_in:
                 self.add_error("clock_out", "L'uscita deve essere dopo l'entrata.")

@@ -8,7 +8,7 @@
 <section class="card turno {% if turno_aperto %}on{% endif %}">
     {% if turno_aperto %}
     <div class="turno-stato"><span class="dot"></span>In servizio dalle {{ turno_aperto.clock_in|time:"H:i" }}</div>
-    <p class="muted">{% if turno_aperto.fkservizio %}{{ turno_aperto.fkservizio.nome }}{% elif turno_aperto.fkscheduled_task %}{{ turno_aperto.fkscheduled_task.nome }}{% else %}Attività generica{% endif %}</p>
+    <p class="muted">{{ turno_aperto.attivita|default:"Attività generica" }}</p>
     <form method="post" action="{% url 'webapp:timbra' %}">
         {% csrf_token %}<input type="hidden" name="azione" value="uscita">
         <button class="btn big danger" type="submit">Timbra uscita</button>
@@ -16,8 +16,17 @@
     {% else %}
     <div class="turno-stato">Fuori servizio</div>
     <p class="muted">{% if servizio_in_corso %}In corso: {{ servizio_in_corso.nome }}{% else %}Nessun servizio in corso{% endif %}</p>
-    <form method="post" action="{% url 'webapp:timbra' %}">
+    <form method="post" action="{% url 'webapp:timbra' %}" class="form">
         {% csrf_token %}<input type="hidden" name="azione" value="entrata">
+        {% if incarichi %}
+        <div class="field">
+            <label for="entrata-incarico">Per</label>
+            <select id="entrata-incarico" name="incarico">
+                <option value="">{% if servizio_in_corso %}{{ servizio_in_corso.nome }}{% else %}Attività generica{% endif %}</option>
+                {% for incarico in incarichi %}<option value="{{ incarico.pk }}">{{ incarico.nome }}</option>{% endfor %}
+            </select>
+        </div>
+        {% endif %}
         <button class="btn big" type="submit">Timbra entrata</button>
     </form>
     {% endif %}
@@ -112,7 +121,7 @@
         <li>
             <div>
                 <div>{{ t.clock_in|date:"D j M" }}, {{ t.clock_in|time:"H:i" }}–{% if t.clock_out %}{{ t.clock_out|time:"H:i" }}{% else %}…{% endif %}</div>
-                <div class="muted">{% if t.fkservizio %}{{ t.fkservizio.nome }}{% elif t.fkscheduled_task %}{{ t.fkscheduled_task.nome }}{% else %}Attività generica{% endif %}</div>
+                <div class="muted">{{ t.attivita|default:"Attività generica" }}</div>
             </div>
             <div>{% if t.duration is not None %}{{ t.duration|minuti_ore }}{% else %}<span class="badge">in corso</span>{% endif %}</div>
         </li>

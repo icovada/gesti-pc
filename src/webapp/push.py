@@ -160,7 +160,7 @@ def _durata(entry: Timbratura) -> str:
 
 def notifica_in_servizio(entry: Timbratura) -> dict:
     """Notifica "in servizio", resta visibile finché non si timbra l'uscita."""
-    dove = f" · {entry.fkservizio.nome}" if entry.fkservizio_id else ""
+    dove = f" · {entry.attivita}" if entry.attivita else ""
     return _notifica(
         "🟢 Sei in servizio",
         f"Dalle {_ora(entry.clock_in)}{dove}. Ricordati di timbrare l'uscita.",

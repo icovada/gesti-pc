@@ -45,7 +45,7 @@
     const t = {
       surface: css("--surface"), text: css("--text"), text2: css("--text-2"),
       text3: css("--text-3"), grid: css("--grid"), border: css("--border"),
-      series: [css("--series-1"), css("--series-2"), css("--series-3")],
+      series: [css("--series-1"), css("--series-2"), css("--series-3"), css("--series-4")],
     };
 
     // Ore per mese, impilate per categoria.

@@ -1,10 +1,13 @@
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.db import IntegrityError
 from django.test import TestCase
 from django.utils import timezone
 
-from .models import Servizio
+from volontario.models import Volontario
+
+from .models import Incarico, Servizio, Timbratura
 
 
 class ServizioPollSignalTests(TestCase):
@@ -135,3 +138,19 @@ class ServizioPollSignalTests(TestCase):
 
         mock_send.assert_not_called()
         mock_notify.assert_not_called()
+
+
+class TimbraturaLinkConstraintTests(TestCase):
+    def test_at_most_one_link(self):
+        volontario = Volontario.objects.create(
+            codice_fiscale="RSSMRA90A01H501W", nome="Mario", cognome="Rossi"
+        )
+        servizio = Servizio.objects.create(
+            nome="Sagra", data_ora=timezone.now(), send_message=False
+        )
+        incarico = Incarico.objects.create(nome="Gestione magazzino")
+        Timbratura.objects.create(fkvolontario=volontario, fkincarico=incarico)
+        with self.assertRaises(IntegrityError):
+            Timbratura.objects.create(
+                fkvolontario=volontario, fkservizio=servizio, fkincarico=incarico
+            )

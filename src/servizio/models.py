@@ -145,6 +145,40 @@ class ChecklistItem(models.Model):
         return f"{self.descrizione} ({status})"
 
 
+class Incarico(models.Model):
+    """Incarico permanente (es. gestione magazzino) su cui registrare ore in ogni momento."""
+
+    pkid = models.UUIDField(default=uuid4, primary_key=True)
+    nome = models.CharField(max_length=150, unique=True)
+    descrizione = models.TextField(blank=True)
+    attivo = models.BooleanField(default=True)
+    volontari = models.ManyToManyField(
+        to=Volontario, blank=True, related_name="incarichi"
+    )
+    gruppi = models.ManyToManyField(
+        to="auth.Group",
+        blank=True,
+        related_name="incarichi",
+        help_text="Tutti i volontari i cui utenti appartengono a questi gruppi.",
+    )
+
+    class Meta:
+        verbose_name = "Incarico"
+        verbose_name_plural = "Incarichi"
+        ordering = ["nome"]
+
+    def __str__(self) -> str:
+        return self.nome
+
+    @classmethod
+    def per_volontario(cls, volontario: Volontario) -> models.QuerySet["Incarico"]:
+        """Incarichi attivi assegnati al volontario, direttamente o tramite gruppo."""
+        assegnato = models.Q(volontari=volontario)
+        if volontario.user_id is not None:
+            assegnato |= models.Q(gruppi__user=volontario.user_id)
+        return cls.objects.filter(assegnato, attivo=True).distinct()
+
+
 class Timbratura(models.Model):
     """Tracks volunteer clock in/out times."""
 
@@ -168,6 +202,14 @@ class Timbratura(models.Model):
         blank=True,
         related_name="timbrature",
     )
+    fkincarico = models.ForeignKey(
+        Incarico,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="timbrature",
+        verbose_name="Incarico",
+    )
     checklist_message_id = models.BigIntegerField(null=True, blank=True)
     # Presenze inserite o corrette dal volontario dall'app, da poter verificare.
     inserita_manualmente = models.BooleanField("Inserita a mano", default=False)
@@ -181,18 +223,28 @@ class Timbratura(models.Model):
             ("view_report_ore", "Può vedere il report ore dei volontari"),
         ]
         constraints = [
+            # Al massimo uno tra servizio, attività programmata e incarico.
             models.CheckConstraint(
-                condition=~(
-                    models.Q(fkservizio__isnull=False)
-                    & models.Q(fkscheduled_task__isnull=False)
+                condition=(
+                    models.Q(fkservizio__isnull=True, fkscheduled_task__isnull=True)
+                    | models.Q(fkservizio__isnull=True, fkincarico__isnull=True)
+                    | models.Q(fkscheduled_task__isnull=True, fkincarico__isnull=True)
                 ),
-                name="timbratura_single_link",
+                name="timbratura_un_solo_collegamento",
             ),
         ]
 
     def __str__(self) -> str:
         status = "in corso" if self.clock_out is None else "completato"
         return f"{self.fkvolontario} - {timezone.localtime(self.clock_in):%d/%m/%Y %H:%M} ({status})"
+
+    @property
+    def attivita(self) -> str | None:
+        """Nome del servizio, attività programmata o incarico collegato."""
+        for link in (self.fkservizio, self.fkscheduled_task, self.fkincarico):
+            if link is not None:
+                return link.nome
+        return None
 
     @property
     def is_open(self) -> bool:

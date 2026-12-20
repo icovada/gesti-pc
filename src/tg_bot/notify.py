@@ -35,6 +35,12 @@ def testo_entrata(entry: Timbratura) -> str:
             f"✅ Entrata registrata dall'app alle {ora} "
             f"per il servizio <b>{servizio}</b>.\n\nBuon lavoro!"
         )
+    if entry.fkincarico_id:
+        incarico = html.escape(entry.fkincarico.nome)
+        return (
+            f"✅ Entrata registrata dall'app alle {ora} "
+            f"per l'incarico <b>{incarico}</b>.\n\nBuon lavoro!"
+        )
     return f"✅ Entrata registrata dall'app alle {ora}.\n\nBuon lavoro!"
 
 
@@ -58,7 +64,11 @@ async def _send(chat_id: int, text: str, reply_markup=CLOCK_OUT_KEYBOARD) -> Non
 
 def invia_messaggio_entrata(entry_pk) -> None:
     """Manda in chat privata la conferma d'entrata con il pulsante per l'uscita."""
-    entry = Timbratura.objects.select_related("fkservizio").filter(pk=entry_pk).first()
+    entry = (
+        Timbratura.objects.select_related("fkservizio", "fkincarico")
+        .filter(pk=entry_pk)
+        .first()
+    )
     if entry is None or entry.clock_out is not None:
         return
     tg_user = TelegramUser.objects.filter(volontario_id=entry.fkvolontario_id).first()
