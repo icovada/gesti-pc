@@ -456,7 +456,9 @@ class ServizioNuovoTests(WebappTestCase):
         self.user.is_staff = True
         self.user.save()
         self.client.force_login(self.user)
-        self.inizio = timezone.localtime() + timedelta(days=2)
+        self.inizio = timezone.localtime().replace(second=0, microsecond=0) + timedelta(
+            days=2
+        )
 
     def test_requires_staff(self):
         self.user.is_staff = False
@@ -470,9 +472,53 @@ class ServizioNuovoTests(WebappTestCase):
         data = {
             "nome": "  Sagra   di paese ",
             "data_ora": self.inizio.strftime("%Y-%m-%dT%H:%M"),
+            "data_ora_fine": (self.inizio + timedelta(hours=4)).strftime(
+                "%Y-%m-%dT%H:%M"
+            ),
             **extra,
         }
         return self.client.post(self.url, data)
+
+    def altro(self, inizio, fine=None, nome="Fiera"):
+        return Servizio.objects.create(
+            nome=nome, data_ora=inizio, data_ora_fine=fine, send_message=False
+        )
+
+    def test_end_time_required(self):
+        response = self.post(data_ora_fine="")
+        self.assertIn("data_ora_fine", response.context["form"].errors)
+        self.assertFalse(Servizio.objects.exists())
+
+    def test_rejects_overlap_with_link(self):
+        altro = self.altro(
+            self.inizio + timedelta(hours=3), self.inizio + timedelta(hours=6)
+        )
+        response = self.post()
+        self.assertContains(response, "già il servizio")
+        self.assertContains(response, f'<a href="{altro.get_admin_url()}">Fiera</a>')
+        self.assertEqual(Servizio.objects.count(), 1)
+
+    def test_rejects_servizio_inside_another(self):
+        self.altro(self.inizio - timedelta(hours=1), self.inizio + timedelta(hours=8))
+        self.post()
+        self.assertEqual(Servizio.objects.count(), 1)
+
+    @patch("servizio.signals.send_availability_poll")
+    def test_back_to_back_is_allowed(self, mock_send):
+        self.altro(self.inizio - timedelta(hours=2), self.inizio)
+        self.altro(
+            self.inizio + timedelta(hours=4),
+            self.inizio + timedelta(hours=6),
+            nome="Dopo",
+        )
+        response = self.post()
+        self.assertRedirects(response, reverse("webapp:home"))
+        self.assertEqual(Servizio.objects.count(), 3)
+
+    def test_legacy_servizio_without_end_blocks_its_day(self):
+        self.altro(self.inizio - timedelta(minutes=30))
+        self.post()
+        self.assertEqual(Servizio.objects.count(), 1)
 
     def test_page_renders(self):
         ServizioType.objects.create(nome="Assistenza")
@@ -485,12 +531,7 @@ class ServizioNuovoTests(WebappTestCase):
     def test_creates_servizio_and_sends_poll(self, mock_send):
         tipo = ServizioType.objects.create(nome="Assistenza")
         with self.captureOnCommitCallbacks(execute=True):
-            response = self.post(
-                type=tipo.pk,
-                data_ora_fine=(self.inizio + timedelta(hours=4)).strftime(
-                    "%Y-%m-%dT%H:%M"
-                ),
-            )
+            response = self.post(type=tipo.pk)
         self.assertRedirects(response, reverse("webapp:home"))
         servizio = Servizio.objects.get()
         self.assertEqual(servizio.nome, "Sagra di paese")

@@ -1,3 +1,4 @@
+import html
 import logging
 from collections import defaultdict
 from datetime import datetime, time as dt_time, timedelta
@@ -44,6 +45,7 @@ from servizio.models import (
     ServizioType,
     Timbratura,
     VolontarioServizioMap,
+    descrivi_orario,
 )
 from servizio.timbrature import servizi_in_corso
 from volontario.models import Volontario
@@ -566,6 +568,17 @@ def _can_create_servizio(volontario: Volontario) -> bool:
     return user is not None and user.is_staff
 
 
+def _testo_sovrapposizione(altro: Servizio) -> str:
+    """Message (HTML) linking the servizio that already occupies the time slot."""
+    url = f"{settings.SITE_URL.rstrip('/')}{altro.get_admin_url()}"
+    return (
+        "❌ In questa fascia oraria c'è già il servizio "
+        f'<a href="{html.escape(url)}">{html.escape(altro.nome)}</a> '
+        f"({descrivi_orario(altro)}).\n\n"
+        "Riprova con /nuovoservizio scegliendo un altro orario."
+    )
+
+
 async def nuovo_servizio(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     """Start the new service creation flow."""
     volontario = await get_linked_volontario(update)
@@ -739,7 +752,7 @@ async def handle_servizio_time(
 
     await update.message.reply_text(
         f"Inizio: {service_datetime:%d/%m/%Y %H:%M}\n\n"
-        "Inserisci l'ora di fine (formato: HH:MM) o /salta per non specificarla:"
+        "Inserisci l'ora di fine (formato: HH:MM):"
     )
     return ConversationState.WAITING_SERVIZIO_END_TIME.value
 
@@ -755,7 +768,7 @@ async def handle_servizio_end_time(
     except ValueError:
         await update.message.reply_text(
             "❌ Formato ora non valido.\n"
-            "Usa il formato HH:MM (es. 18:00) o /salta per non specificarla.\n\n"
+            "Usa il formato HH:MM (es. 18:00).\n\n"
             "Riprova o usa /annulla per annullare."
         )
         return ConversationState.WAITING_SERVIZIO_END_TIME.value
@@ -764,25 +777,21 @@ async def handle_servizio_end_time(
     # If end time is earlier than start, assume it falls on the next day
     end_date = service_datetime.date()
     if end_time <= service_datetime.time():
-        from datetime import timedelta
-
         end_date = end_date + timedelta(days=1)
     end_datetime = timezone.make_aware(datetime.combine(end_date, end_time))
+
+    altro = await Servizio.sovrapposti(service_datetime, end_datetime).afirst()
+    if altro is not None:
+        await update.message.reply_text(
+            _testo_sovrapposizione(altro), parse_mode="HTML"
+        )
+        _clear_servizio_data(context)
+        return ConversationHandler.END
+
     context.user_data["servizio_end_datetime"] = end_datetime
 
     await update.message.reply_text(
         f"Fine: {end_datetime:%d/%m/%Y %H:%M}\n\n"
-        "Inserisci la data di chiusura del sondaggio (formato: GG/MM/AAAA HH:MM) o /salta per usare il default:"
-    )
-    return ConversationState.WAITING_SERVIZIO_POLL_CLOSE_DATE.value
-
-
-async def _skip_servizio_end_time(
-    update: Update, context: ContextTypes.DEFAULT_TYPE
-) -> int:
-    """Handle /salta command to skip end time."""
-    context.user_data["servizio_end_datetime"] = None
-    await update.message.reply_text(
         "Inserisci la data di chiusura del sondaggio (formato: GG/MM/AAAA HH:MM) o /salta per usare il default:"
     )
     return ConversationState.WAITING_SERVIZIO_POLL_CLOSE_DATE.value
@@ -832,9 +841,13 @@ async def _create_servizio(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         except ServizioType.DoesNotExist:
             pass
 
-    def create():
+    def create() -> Servizio | None:
+        """Create the servizio, or return the one already in that slot."""
         # The poll is sent while saving: if Telegram fails, roll the servizio back.
         with transaction.atomic():
+            altro = Servizio.sovrapposti(service_datetime, end_datetime).first()
+            if altro is not None:
+                return altro
             Servizio.objects.create(
                 nome=nome,
                 data_ora=service_datetime,
@@ -842,14 +855,21 @@ async def _create_servizio(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 poll_close_date=poll_close_date,
                 type=servizio_type,
             )
+            return None
 
     try:
-        await sync_to_async(create)()
+        altro = await sync_to_async(create)()
     except Exception:
         logger.exception("Failed to create servizio from /nuovoservizio")
         await update.message.reply_text(
             "❌ Non è stato possibile inviare il sondaggio, quindi il servizio "
             "non è stato creato.\n\nRiprova tra qualche minuto con /nuovoservizio."
+        )
+        _clear_servizio_data(context)
+        return ConversationHandler.END
+    if altro is not None:
+        await update.message.reply_text(
+            _testo_sovrapposizione(altro), parse_mode="HTML"
         )
         _clear_servizio_data(context)
         return ConversationHandler.END
@@ -2004,7 +2024,6 @@ def create_application() -> Application:
                 MessageHandler(filters.TEXT & ~filters.COMMAND, handle_servizio_time),
             ],
             ConversationState.WAITING_SERVIZIO_END_TIME.value: [
-                CommandHandler("salta", _skip_servizio_end_time),
                 MessageHandler(
                     filters.TEXT & ~filters.COMMAND, handle_servizio_end_time
                 ),

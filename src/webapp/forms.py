@@ -194,6 +194,7 @@ class ServizioForm(forms.ModelForm):
     """Nuovo servizio creato da un volontario: solo i campi che servono a chi lo organizza.
 
     Alla creazione il segnale di `Servizio` invia nel gruppo il sondaggio di disponibilità.
+    Fine dopo l'inizio e niente sovrapposizioni con altri servizi: `Servizio.clean()`.
     """
 
     # Un servizio appena iniziato si può ancora creare (es. un'emergenza).
@@ -210,7 +211,6 @@ class ServizioForm(forms.ModelForm):
             "poll_close_date": "Chiusura sondaggio",
         }
         help_texts = {
-            "data_ora_fine": "Serve per il promemoria di uscita.",
             "poll_close_date": (
                 "Se lo lasci vuoto, il sondaggio si chiude 12 ore prima dell'inizio."
             ),
@@ -246,12 +246,9 @@ class ServizioForm(forms.ModelForm):
     def clean(self):
         data = super().clean()
         inizio = data.get("data_ora")
-        fine = data.get("data_ora_fine")
         chiusura = data.get("poll_close_date")
         if inizio is None:
             return data
-        if fine is not None and fine <= inizio:
-            self.add_error("data_ora_fine", "La fine deve essere dopo l'inizio.")
         if chiusura is not None:
             if chiusura <= timezone.now():
                 self.add_error("poll_close_date", "Scegli un momento futuro.")

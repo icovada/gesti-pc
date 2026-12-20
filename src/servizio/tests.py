@@ -1,6 +1,7 @@
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError
 from django.test import TestCase
 from django.utils import timezone
@@ -154,3 +155,35 @@ class TimbraturaLinkConstraintTests(TestCase):
             Timbratura.objects.create(
                 fkvolontario=volontario, fkservizio=servizio, fkincarico=incarico
             )
+
+
+class ServizioOverlapTests(TestCase):
+    def setUp(self):
+        self.inizio = timezone.now() + timedelta(days=1)
+        self.servizio = Servizio.objects.create(
+            nome="Sagra",
+            data_ora=self.inizio,
+            data_ora_fine=self.inizio + timedelta(hours=4),
+            send_message=False,
+        )
+
+    def test_overlapping_servizio_is_invalid(self):
+        nuovo = Servizio(
+            nome="Fiera",
+            data_ora=self.inizio + timedelta(hours=2),
+            data_ora_fine=self.inizio + timedelta(hours=6),
+            send_message=False,
+        )
+        with self.assertRaises(ValidationError) as ctx:
+            nuovo.full_clean()
+        self.assertIn(self.servizio.get_admin_url(), str(ctx.exception))
+
+    def test_editing_does_not_clash_with_itself(self):
+        self.servizio.data_ora_fine = self.inizio + timedelta(hours=5)
+        self.servizio.full_clean()
+
+    def test_end_must_follow_start(self):
+        self.servizio.data_ora_fine = self.inizio
+        with self.assertRaises(ValidationError) as ctx:
+            self.servizio.full_clean()
+        self.assertIn("data_ora_fine", ctx.exception.message_dict)

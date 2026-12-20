@@ -63,7 +63,10 @@ src/
   badges answer 410 "Badge non valido".
 
 **servizio** (`src/servizio/models.py`)
-- `Servizio` — an event volunteers sign up for; on save, sends a Telegram availability poll
+- `Servizio` — an event volunteers sign up for; on save, sends a Telegram availability poll.
+  End time is required and servizi may not overlap (`Servizio.sovrapposti()`, enforced in
+  `Servizio.clean()` — so admin and web forms — and by the bot); the error links the clashing
+  servizio's admin page. Old rows without an end occupy the rest of their day
 - `ServizioType` — service category (equipment requirements + checklist templates)
 - `VolontarioServizioMap` — M2M of volunteer ↔ service with poll response (Sì/No)
 - `ChecklistTemplateItem` — template checklist items for a service type
@@ -154,7 +157,7 @@ near the chosen servizio), members of the `Coordinatore` group see the servizi w
 still clocked in on `/app/` and can terminate one (`/app/servizi/<pk>/termina/`, confirmation
 `<dialog>`): everyone is clocked out, the servizio ends now and each volunteer gets a Telegram
 message; `/app/servizi/nuovo/` (staff users — `is_staff` — create a `Servizio` — name, type, start,
-optional end and poll closing; the post_save signal sends the poll, like `/nuovoservizio`;
+end and optional poll closing; the post_save signal sends the poll, like `/nuovoservizio`;
 linked from home and the profile's `servizi` section; form `ServizioForm`),
 `/app/report/ore/` (hours report,
 requires the `servizio.view_report_ore` permission; Chart.js charts, per-volunteer CSV via `?formato=csv`, every `Timbratura` of the period as Excel via `?formato=xlsx`).

@@ -1,6 +1,11 @@
+from datetime import datetime, time
 from uuid import uuid4
+
+from django.core.exceptions import ValidationError
 from django.db import models
+from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import format_html
 
 
 from volontario.models import Volontario
@@ -70,7 +75,9 @@ class Servizio(models.Model):
         ServizioType, on_delete=models.PROTECT, null=True, blank=True
     )
     volontari = models.ManyToManyField(to=Volontario, through=VolontarioServizioMap)
-    data_ora_fine = models.DateTimeField(null=True, blank=True)
+    # Obbligatoria (serve a escludere le sovrapposizioni); nullable solo per i
+    # servizi creati prima che lo fosse.
+    data_ora_fine = models.DateTimeField(null=True)
     poll_id = models.CharField(max_length=100, null=True, blank=True, unique=True)
     poll_message_id = models.BigIntegerField(null=True, blank=True)
     poll_close_date = models.DateTimeField(
@@ -87,6 +94,61 @@ class Servizio(models.Model):
 
     def __str__(self) -> str:
         return f"{self.nome} - {timezone.localtime(self.data_ora):%d/%m/%Y %H:%M}"
+
+    def get_admin_url(self) -> str:
+        return reverse("admin:servizio_servizio_change", args=[self.pk])
+
+    @classmethod
+    def sovrapposti(cls, inizio, fine, escludi=None) -> models.QuerySet["Servizio"]:
+        """Servizi che occupano almeno in parte l'intervallo [inizio, fine).
+
+        Due servizi uno di seguito all'altro non si sovrappongono. Un vecchio
+        servizio senza fine occupa il resto del suo giorno.
+        """
+        mezzanotte = timezone.make_aware(
+            datetime.combine(timezone.localtime(inizio).date(), time.min)
+        )
+        qs = cls.objects.filter(data_ora__lt=fine).filter(
+            models.Q(data_ora_fine__gt=inizio)
+            | models.Q(data_ora_fine__isnull=True, data_ora__gte=mezzanotte)
+        )
+        if escludi is not None:
+            qs = qs.exclude(pk=escludi)
+        return qs.order_by("data_ora")
+
+    def clean(self):
+        super().clean()
+        if self.data_ora is None or self.data_ora_fine is None:
+            return
+        if self.data_ora_fine <= self.data_ora:
+            raise ValidationError(
+                {"data_ora_fine": "La fine deve essere dopo l'inizio."}
+            )
+        altro = Servizio.sovrapposti(
+            self.data_ora, self.data_ora_fine, escludi=self.pk
+        ).first()
+        if altro is not None:
+            raise ValidationError(messaggio_sovrapposizione(altro))
+
+
+def descrivi_orario(servizio: Servizio) -> str:
+    """Es. "25/01/2026 09:00–13:00" (con la data anche sulla fine se cambia giorno)."""
+    inizio = timezone.localtime(servizio.data_ora)
+    if servizio.data_ora_fine is None:
+        return f"{inizio:%d/%m/%Y %H:%M}"
+    fine = timezone.localtime(servizio.data_ora_fine)
+    formato = "%H:%M" if fine.date() == inizio.date() else "%d/%m/%Y %H:%M"
+    return f"{inizio:%d/%m/%Y %H:%M}–{fine.strftime(formato)}"
+
+
+def messaggio_sovrapposizione(altro: Servizio):
+    """Errore (HTML sicuro) con il link al servizio già presente nella fascia oraria."""
+    return format_html(
+        'In questa fascia oraria c\'è già il servizio <a href="{}">{}</a> ({}).',
+        altro.get_admin_url(),
+        altro.nome,
+        descrivi_orario(altro),
+    )
 
 
 class ScheduledTask(models.Model):
