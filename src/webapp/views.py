@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login, logout
+from django.db import transaction
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.templatetags.static import static
@@ -35,6 +36,7 @@ from servizio.timbrature import (
 from tg_bot.models import TelegramUser
 
 from . import push
+from .forms import ServizioForm
 from .ical import calendario_volontario
 from .models import CalendarioToken, PushSubscription
 from .reports import CATEGORIE, hours_report, personal_hours, timbrature_periodo
@@ -379,6 +381,41 @@ def _timbrature_xlsx(start: date, end: date) -> HttpResponse:
         f'attachment; filename="registrazioni_ore_{start:%Y%m%d}_{end:%Y%m%d}.xlsx"'
     )
     return response
+
+
+# --- Nuovo servizio -------------------------------------------------------------
+
+
+@webapp_view
+def servizio_nuovo(request):
+    """Un volontario crea un servizio; il sondaggio parte dal segnale di `Servizio`."""
+    if getattr(request.user, "volontario", None) is None:
+        messages.error(request, "Il tuo utente non è associato a un volontario.")
+        return redirect("webapp:home")
+
+    form = ServizioForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        try:
+            # Il sondaggio parte durante il salvataggio: se Telegram fallisce,
+            # il servizio non viene creato.
+            with transaction.atomic():
+                servizio = form.save()
+        except Exception:
+            logger.exception("Creazione servizio dall'app fallita")
+            form.add_error(
+                None,
+                "Non è stato possibile inviare il sondaggio su Telegram, quindi il "
+                "servizio non è stato creato. Riprova tra qualche minuto.",
+            )
+            return render(request, "webapp/servizio_nuovo.html", {"form": form})
+        logger.info("Servizio %s creato dall'app da %s", servizio.pk, request.user)
+        messages.success(
+            request,
+            f"Servizio «{servizio.nome}» creato: il sondaggio di disponibilità "
+            "è stato inviato nel gruppo.",
+        )
+        return redirect("webapp:home")
+    return render(request, "webapp/servizio_nuovo.html", {"form": form})
 
 
 # --- Timbratura dall'app ------------------------------------------------------

@@ -27,8 +27,10 @@ from telegram.ext import (
     filters,
 )
 
+from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models import Q
 
 from tg_bot import allertalom
@@ -817,13 +819,27 @@ async def _create_servizio(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         except ServizioType.DoesNotExist:
             pass
 
-    await Servizio.objects.acreate(
-        nome=nome,
-        data_ora=service_datetime,
-        data_ora_fine=end_datetime,
-        poll_close_date=poll_close_date,
-        type=servizio_type,
-    )
+    def create():
+        # The poll is sent while saving: if Telegram fails, roll the servizio back.
+        with transaction.atomic():
+            Servizio.objects.create(
+                nome=nome,
+                data_ora=service_datetime,
+                data_ora_fine=end_datetime,
+                poll_close_date=poll_close_date,
+                type=servizio_type,
+            )
+
+    try:
+        await sync_to_async(create)()
+    except Exception:
+        logger.exception("Failed to create servizio from /nuovoservizio")
+        await update.message.reply_text(
+            "❌ Non è stato possibile inviare il sondaggio, quindi il servizio "
+            "non è stato creato.\n\nRiprova tra qualche minuto con /nuovoservizio."
+        )
+        _clear_servizio_data(context)
+        return ConversationHandler.END
 
     type_line = f"📂 {servizio_type.nome}\n" if servizio_type else ""
     end_line = f"🏁 Fine: {end_datetime:%d/%m/%Y %H:%M}\n" if end_datetime else ""
@@ -842,14 +858,20 @@ async def _create_servizio(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         f"Il sondaggio di disponibilità è stato inviato."
     )
 
-    context.user_data.pop("servizio_nome", None)
-    context.user_data.pop("servizio_date", None)
-    context.user_data.pop("servizio_type_id", None)
-    context.user_data.pop("servizio_datetime", None)
-    context.user_data.pop("servizio_end_datetime", None)
-    context.user_data.pop("servizio_poll_close_date", None)
-
+    _clear_servizio_data(context)
     return ConversationHandler.END
+
+
+def _clear_servizio_data(context: ContextTypes.DEFAULT_TYPE) -> None:
+    for key in (
+        "servizio_nome",
+        "servizio_date",
+        "servizio_type_id",
+        "servizio_datetime",
+        "servizio_end_datetime",
+        "servizio_poll_close_date",
+    ):
+        context.user_data.pop(key, None)
 
 
 async def handle_clock_in_callback(

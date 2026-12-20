@@ -14,7 +14,13 @@ from django.urls import reverse
 from django.utils import timezone
 from openpyxl import load_workbook
 
-from servizio.models import Incarico, ScheduledTask, Servizio, Timbratura
+from servizio.models import (
+    Incarico,
+    ScheduledTask,
+    Servizio,
+    ServizioType,
+    Timbratura,
+)
 from tg_bot.models import TelegramUser
 from volontario.models import Volontario
 
@@ -440,3 +446,85 @@ class IncaricoTests(WebappTestCase):
             )
             self.assertRedirects(response, reverse("webapp:home"))
         self.assertFalse(Timbratura.objects.exists())
+
+
+class ServizioNuovoTests(WebappTestCase):
+    url = reverse("webapp:servizio_nuovo")
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.user)
+        self.inizio = timezone.localtime() + timedelta(days=2)
+
+    def post(self, **extra):
+        data = {
+            "nome": "  Sagra   di paese ",
+            "data_ora": self.inizio.strftime("%Y-%m-%dT%H:%M"),
+            **extra,
+        }
+        return self.client.post(self.url, data)
+
+    def test_page_renders(self):
+        ServizioType.objects.create(nome="Assistenza")
+        response = self.client.get(self.url)
+        self.assertContains(response, "Nuovo servizio")
+        self.assertContains(response, "Assistenza")
+        self.assertNotContains(response, "send_message")
+
+    @patch("servizio.signals.send_availability_poll")
+    def test_creates_servizio_and_sends_poll(self, mock_send):
+        tipo = ServizioType.objects.create(nome="Assistenza")
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.post(
+                type=tipo.pk,
+                data_ora_fine=(self.inizio + timedelta(hours=4)).strftime(
+                    "%Y-%m-%dT%H:%M"
+                ),
+            )
+        self.assertRedirects(response, reverse("webapp:home"))
+        servizio = Servizio.objects.get()
+        self.assertEqual(servizio.nome, "Sagra di paese")
+        self.assertEqual(servizio.type, tipo)
+        self.assertTrue(servizio.send_message)
+        self.assertIsNone(servizio.poll_close_date)
+        mock_send.assert_called_once_with(servizio)
+
+    @patch("servizio.signals._send_poll", side_effect=RuntimeError("Telegram giù"))
+    def test_telegram_failure_creates_nothing(self, mock_send):
+        response = self.post()
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "servizio non è stato creato")
+        self.assertFalse(Servizio.objects.exists())
+
+    @patch("servizio.signals._send_poll")
+    def test_stores_poll_ids(self, mock_send):
+        mock_send.return_value = ("poll-9", 77)
+        self.post()
+        servizio = Servizio.objects.get()
+        self.assertEqual((servizio.poll_id, servizio.poll_message_id), ("poll-9", 77))
+
+    def test_rejects_invalid_times(self):
+        fmt = "%Y-%m-%dT%H:%M"
+        casi = [
+            {"data_ora": (timezone.localtime() - timedelta(days=1)).strftime(fmt)},
+            {"data_ora_fine": (self.inizio - timedelta(hours=1)).strftime(fmt)},
+            {"poll_close_date": (self.inizio + timedelta(hours=1)).strftime(fmt)},
+            {
+                "poll_close_date": (timezone.localtime() - timedelta(hours=1)).strftime(
+                    fmt
+                )
+            },
+            {"nome": "ab"},
+        ]
+        for extra in casi:
+            with self.subTest(extra=extra):
+                response = self.post(**extra)
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(response.context["form"].errors)
+        self.assertFalse(Servizio.objects.exists())
+
+    def test_requires_volontario(self):
+        senza = User.objects.create_user(username="admin2")
+        self.client.force_login(senza)
+        response = self.client.get(self.url)
+        self.assertRedirects(response, reverse("webapp:home"))

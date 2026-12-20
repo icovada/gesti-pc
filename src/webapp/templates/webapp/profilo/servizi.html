@@ -26,7 +26,10 @@
     </dialog>
 </section>
 <section class="card">
-    <h2>Prossimi</h2>
+    <div class="card-head">
+        <h2>Prossimi</h2>
+        <a class="btn secondary" href="{% url 'webapp:servizio_nuovo' %}">Nuovo servizio</a>
+    </div>
     {% if prossimi %}
     <ul class="list">
         {% for r in prossimi %}

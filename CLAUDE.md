@@ -92,6 +92,9 @@ src/
 
 Side effects (e.g. sending/updating polls when a `Servizio` is created or changed) are
 wired through Django **signals** — see `src/servizio/signals.py`.
+The availability poll is sent *during* the save (not `on_commit`) and a Telegram error
+propagates: callers create a `Servizio` inside `transaction.atomic()` so a failed poll rolls
+the servizio back (admin saves are already atomic).
 
 ## Telegram bot
 
@@ -150,7 +153,10 @@ presence — must be linked to a `Servizio`, or to one of their `Incarico` — o
 near the chosen servizio), members of the `Coordinatore` group see the servizi with volunteers
 still clocked in on `/app/` and can terminate one (`/app/servizi/<pk>/termina/`, confirmation
 `<dialog>`): everyone is clocked out, the servizio ends now and each volunteer gets a Telegram
-message; `/app/report/ore/` (hours report,
+message; `/app/servizi/nuovo/` (any linked volunteer creates a `Servizio` — name, type, start,
+optional end and poll closing; the post_save signal sends the poll, like `/nuovoservizio`;
+linked from home and the profile's `servizi` section; form `ServizioForm`),
+`/app/report/ore/` (hours report,
 requires the `servizio.view_report_ore` permission; Chart.js charts, per-volunteer CSV via `?formato=csv`, every `Timbratura` of the period as Excel via `?formato=xlsx`).
 - Auth: unauthenticated requests get `gate.html`. Inside Telegram it POSTs the signed
   `initData` to `/app/auth/telegram/` (validated in `telegram_auth.py`, HMAC with the bot

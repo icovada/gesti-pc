@@ -188,3 +188,78 @@ class PresenzaForm(forms.ModelForm):
         if commit:
             entry.save()
         return entry
+
+
+class ServizioForm(forms.ModelForm):
+    """Nuovo servizio creato da un volontario: solo i campi che servono a chi lo organizza.
+
+    Alla creazione il segnale di `Servizio` invia nel gruppo il sondaggio di disponibilità.
+    """
+
+    # Un servizio appena iniziato si può ancora creare (es. un'emergenza).
+    TOLLERANZA_INIZIO = timedelta(hours=1)
+
+    class Meta:
+        model = Servizio
+        fields = ["nome", "type", "data_ora", "data_ora_fine", "poll_close_date"]
+        labels = {
+            "nome": "Nome",
+            "type": "Tipo",
+            "data_ora": "Inizio",
+            "data_ora_fine": "Fine",
+            "poll_close_date": "Chiusura sondaggio",
+        }
+        help_texts = {
+            "data_ora_fine": "Serve per il promemoria di uscita.",
+            "poll_close_date": (
+                "Se lo lasci vuoto, il sondaggio si chiude 12 ore prima dell'inizio."
+            ),
+        }
+        widgets = {
+            "nome": forms.TextInput(
+                attrs={"placeholder": "Es. Pillola Taglio"}
+            ),
+            "data_ora": DateTimeLocalInput(),
+            "data_ora_fine": DateTimeLocalInput(),
+            "poll_close_date": DateTimeLocalInput(),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["nome"].widget.attrs.update(minlength=3, autofocus=True)
+        self.fields["type"].queryset = self.fields["type"].queryset.order_by("nome")
+        self.fields["type"].empty_label = "Nessun tipo"
+        adesso = timezone.localtime().strftime("%Y-%m-%dT%H:%M")
+        for name in ("data_ora", "data_ora_fine", "poll_close_date"):
+            self.fields[name].widget.attrs["min"] = adesso
+
+    def clean_nome(self):
+        nome = " ".join(self.cleaned_data["nome"].split())
+        if len(nome) < 3:
+            raise forms.ValidationError("Il nome deve avere almeno 3 caratteri.")
+        return nome
+
+    def clean_data_ora(self):
+        inizio = self.cleaned_data["data_ora"]
+        if inizio < timezone.now() - self.TOLLERANZA_INIZIO:
+            raise forms.ValidationError("L'inizio non può essere nel passato.")
+        return inizio
+
+    def clean(self):
+        data = super().clean()
+        inizio = data.get("data_ora")
+        fine = data.get("data_ora_fine")
+        chiusura = data.get("poll_close_date")
+        if inizio is None:
+            return data
+        if fine is not None and fine <= inizio:
+            self.add_error("data_ora_fine", "La fine deve essere dopo l'inizio.")
+        if chiusura is not None:
+            if chiusura <= timezone.now():
+                self.add_error("poll_close_date", "Scegli un momento futuro.")
+            elif chiusura > inizio:
+                self.add_error(
+                    "poll_close_date",
+                    "Il sondaggio deve chiudersi prima dell'inizio del servizio.",
+                )
+        return data

@@ -20,6 +20,7 @@ urlpatterns = [
     path("auth/telegram/", views.telegram_auth, name="telegram_auth"),
     path("logout/", views.logout_view, name="logout"),
     path("timbra/", views.timbra, name="timbra"),
+    path("servizi/nuovo/", views.servizio_nuovo, name="servizio_nuovo"),
     path(
         "servizi/<uuid:pk>/termina/",
         views.termina_servizio_view,

@@ -1,0 +1,52 @@
+{% extends "webapp/base.html" %}
+{% block title %}Nuovo servizio — GestiPC{% endblock %}
+{% block body_attrs %} data-back="{% url 'webapp:home' %}"{% endblock %}
+{% block content %}
+<div class="narrow">
+<h1>Nuovo servizio</h1>
+<p class="lead">Appena lo crei, nel gruppo parte il sondaggio di disponibilità per i volontari.</p>
+
+<form method="post" class="card form" novalidate>
+    {% csrf_token %}
+    {% if form.non_field_errors %}
+    <div class="flash error" role="alert">{% for e in form.non_field_errors %}{{ e }} {% endfor %}</div>
+    {% endif %}
+
+    {% include "webapp/_field.html" with field=form.nome %}
+    {% include "webapp/_field.html" with field=form.type %}
+
+    <div class="field-pair">
+        {% include "webapp/_field.html" with field=form.data_ora %}
+        {% include "webapp/_field.html" with field=form.data_ora_fine %}
+    </div>
+
+    <details class="more"{% if form.poll_close_date.value %} open{% endif %}>
+        <summary>Sondaggio</summary>
+        {% include "webapp/_field.html" with field=form.poll_close_date %}
+    </details>
+
+    <div class="row">
+        <button class="btn" type="submit">Crea servizio</button>
+        <a class="btn link" href="{% url 'webapp:home' %}">Annulla</a>
+    </div>
+</form>
+</div>
+{% endblock %}
+{% block scripts %}
+{{ block.super }}
+<script>
+    // La fine e la chiusura del sondaggio seguono l'inizio scelto.
+    (function () {
+        const inizio = document.getElementById("id_data_ora");
+        const fine = document.getElementById("id_data_ora_fine");
+        const chiusura = document.getElementById("id_poll_close_date");
+        const aggiorna = () => {
+            if (!inizio.value) return;
+            fine.min = inizio.value;
+            chiusura.max = inizio.value;
+        };
+        inizio.addEventListener("change", aggiorna);
+        aggiorna();
+    })();
+</script>
+{% endblock %}
