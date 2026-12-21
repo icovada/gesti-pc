@@ -270,6 +270,7 @@ uv run src/manage.py runbot          # start the Telegram bot
 uv run src/manage.py runserver       # dev web server (admin)
 uv run src/manage.py test            # Django tests
 uv run ruff check src/ && uv run ruff format src/
+uv run pylint src/gesti_pc src/volontario src/servizio src/tg_bot src/magazzino src/webapp
 ```
 
 ## Tests
