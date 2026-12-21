@@ -53,7 +53,6 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "volontario",
-    "campo",
     "tg_bot",
     "servizio",
     "magazzino",
