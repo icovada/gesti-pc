@@ -200,25 +200,40 @@ class ServizioForm(forms.ModelForm):
     # Un servizio appena iniziato si può ancora creare (es. un'emergenza).
     TOLLERANZA_INIZIO = timedelta(hours=1)
 
+    invia_ora = forms.BooleanField(
+        label="Invia ora sondaggio", required=False, initial=True
+    )
+    chiusura_automatica = forms.BooleanField(
+        label="Chiudi sondaggio 12 ore prima dell'inizio", required=False, initial=True
+    )
+
     class Meta:
         model = Servizio
-        fields = ["nome", "type", "data_ora", "data_ora_fine", "poll_close_date"]
+        fields = [
+            "nome",
+            "type",
+            "data_ora",
+            "data_ora_fine",
+            "poll_send_date",
+            "poll_close_date",
+        ]
         labels = {
             "nome": "Nome",
             "type": "Tipo",
             "data_ora": "Inizio",
             "data_ora_fine": "Fine",
+            "poll_send_date": "Invio sondaggio",
             "poll_close_date": "Chiusura sondaggio",
         }
         help_texts = {
-            "poll_close_date": (
-                "Se lo lasci vuoto, il sondaggio si chiude 12 ore prima dell'inizio."
-            ),
+            "poll_send_date": "Quando inviare il sondaggio in chat.",
+            "poll_close_date": "Quando chiudere il sondaggio.",
         }
         widgets = {
             "nome": forms.TextInput(attrs={"placeholder": "Es. Pillola Taglio"}),
             "data_ora": DateTimeLocalInput(),
             "data_ora_fine": DateTimeLocalInput(),
+            "poll_send_date": DateTimeLocalInput(),
             "poll_close_date": DateTimeLocalInput(),
         }
 
@@ -228,7 +243,7 @@ class ServizioForm(forms.ModelForm):
         self.fields["type"].queryset = self.fields["type"].queryset.order_by("nome")
         self.fields["type"].empty_label = "Nessun tipo"
         adesso = timezone.localtime().strftime("%Y-%m-%dT%H:%M")
-        for name in ("data_ora", "data_ora_fine", "poll_close_date"):
+        for name in ("data_ora", "data_ora_fine", "poll_send_date", "poll_close_date"):
             self.fields[name].widget.attrs["min"] = adesso
 
     def clean_nome(self):
@@ -247,14 +262,48 @@ class ServizioForm(forms.ModelForm):
         data = super().clean()
         inizio = data.get("data_ora")
         chiusura = data.get("poll_close_date")
+        invio = data.get("poll_send_date")
         if inizio is None:
             return data
-        if chiusura is not None:
-            if chiusura <= timezone.now():
+        adesso = timezone.now()
+        if data.get("invia_ora"):
+            # Adesso; un servizio già iniziato (emergenza) non ammette un invio
+            # dopo l'inizio, ma senza data il sondaggio è comunque già dovuto.
+            invio = adesso if inizio > adesso else None
+            data["poll_send_date"] = invio
+        elif "poll_send_date" in self.errors:
+            invio = None
+        elif invio is None:
+            self.add_error("poll_send_date", "Indica quando inviare il sondaggio.")
+        elif invio <= adesso:
+            self.add_error(
+                "poll_send_date",
+                "Scegli un momento futuro, oppure spunta «Invia ora sondaggio».",
+            )
+            invio = None
+        elif invio >= inizio:
+            self.add_error(
+                "poll_send_date",
+                "Il sondaggio deve partire prima dell'inizio del servizio.",
+            )
+            invio = None
+        if data.get("chiusura_automatica"):
+            data["poll_close_date"] = None
+        elif "poll_close_date" in self.errors:
+            pass
+        elif chiusura is None:
+            self.add_error("poll_close_date", "Indica quando chiudere il sondaggio.")
+        else:
+            if chiusura <= adesso:
                 self.add_error("poll_close_date", "Scegli un momento futuro.")
             elif chiusura > inizio:
                 self.add_error(
                     "poll_close_date",
                     "Il sondaggio deve chiudersi prima dell'inizio del servizio.",
+                )
+            elif invio is not None and chiusura <= invio:
+                self.add_error(
+                    "poll_close_date",
+                    "Il sondaggio deve chiudersi dopo essere stato inviato.",
                 )
         return data

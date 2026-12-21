@@ -4,7 +4,7 @@
 {% block content %}
 <div class="narrow">
 <h1>Nuovo servizio</h1>
-<p class="lead">Appena lo crei, nel gruppo parte il sondaggio di disponibilità per i volontari.</p>
+<p class="lead">Nel gruppo parte il sondaggio di disponibilità per i volontari: subito, oppure all'ora che scegli.</p>
 
 <form method="post" class="card form" novalidate>
     {% csrf_token %}
@@ -20,10 +20,8 @@
         {% include "webapp/_field.html" with field=form.data_ora_fine %}
     </div>
 
-    <details class="more"{% if form.poll_close_date.value %} open{% endif %}>
-        <summary>Sondaggio</summary>
-        {% include "webapp/_field.html" with field=form.poll_close_date %}
-    </details>
+    {% include "webapp/_check_field.html" with check=form.invia_ora field=form.poll_send_date %}
+    {% include "webapp/_check_field.html" with check=form.chiusura_automatica field=form.poll_close_date %}
 
     <div class="row">
         <button class="btn" type="submit">Crea servizio</button>
@@ -35,14 +33,28 @@
 {% block scripts %}
 {{ block.super }}
 <script>
-    // La fine e la chiusura del sondaggio seguono l'inizio scelto.
+    // La fine, l'invio e la chiusura del sondaggio seguono l'inizio scelto.
     (function () {
         const inizio = document.getElementById("id_data_ora");
         const fine = document.getElementById("id_data_ora_fine");
+        const invio = document.getElementById("id_poll_send_date");
         const chiusura = document.getElementById("id_poll_close_date");
+        // Una casella spuntata nasconde (e disattiva) il campo data che sostituisce.
+        document.querySelectorAll("[data-se-non-spuntato]").forEach((blocco) => {
+            const casella = document.getElementById(blocco.dataset.seNonSpuntato);
+            const campo = blocco.querySelector("input");
+            const mostra = () => {
+                blocco.hidden = casella.checked;
+                campo.disabled = casella.checked;
+                campo.required = !casella.checked;
+            };
+            casella.addEventListener("change", mostra);
+            mostra();
+        });
         const aggiorna = () => {
             if (!inizio.value) return;
             fine.min = inizio.value;
+            invio.max = inizio.value;
             chiusura.max = inizio.value;
         };
         inizio.addEventListener("change", aggiorna);

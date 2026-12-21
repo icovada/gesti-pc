@@ -1,4 +1,4 @@
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from uuid import uuid4
 
 from django.core.exceptions import ValidationError
@@ -10,7 +10,10 @@ from django.utils.html import format_html
 
 from volontario.models import Volontario
 
-# Create your models here.
+# Il sondaggio di disponibilità parte di norma 14 giorni prima del servizio...
+ANTICIPO_SONDAGGIO = timedelta(days=14)
+# ...e il bot lo chiude 12 ore prima dell'inizio.
+CHIUSURA_SONDAGGIO_PRIMA = timedelta(hours=12)
 
 
 class VolontarioServizioMap(models.Model):
@@ -80,6 +83,12 @@ class Servizio(models.Model):
     data_ora_fine = models.DateTimeField(null=True)
     poll_id = models.CharField(max_length=100, null=True, blank=True, unique=True)
     poll_message_id = models.BigIntegerField(null=True, blank=True)
+    poll_send_date = models.DateTimeField(
+        "invio sondaggio",
+        null=True,
+        blank=True,
+        help_text="Vuoto = 14 giorni prima dell'inizio.",
+    )
     poll_close_date = models.DateTimeField(
         null=True, blank=True, help_text="When to close the poll (optional)"
     )
@@ -97,6 +106,39 @@ class Servizio(models.Model):
 
     def get_admin_url(self) -> str:
         return reverse("admin:servizio_servizio_change", args=[self.pk])
+
+    @property
+    def invio_sondaggio(self) -> datetime:
+        """Quando parte il sondaggio: la data scelta o 14 giorni prima dell'inizio."""
+        return self.poll_send_date or self.data_ora - ANTICIPO_SONDAGGIO
+
+    def sondaggio_dovuto(self, now=None) -> bool:
+        return self.invio_sondaggio <= (now or timezone.now())
+
+    @classmethod
+    def sondaggi_da_inviare(cls, now=None) -> models.QuerySet["Servizio"]:
+        """Servizi il cui sondaggio è da inviare ora (per il job del bot).
+
+        Esclusi quelli che iniziano entro `CHIUSURA_SONDAGGIO_PRIMA`: il
+        sondaggio verrebbe chiuso subito.
+        """
+        now = now or timezone.now()
+        return (
+            cls.objects.filter(
+                send_message=True,
+                poll_id__isnull=True,
+                poll_closed=False,
+                data_ora__gt=now + CHIUSURA_SONDAGGIO_PRIMA,
+            )
+            .filter(
+                models.Q(poll_send_date__lte=now)
+                | models.Q(
+                    poll_send_date__isnull=True,
+                    data_ora__lte=now + ANTICIPO_SONDAGGIO,
+                )
+            )
+            .order_by("data_ora")
+        )
 
     @classmethod
     def sovrapposti(cls, inizio, fine, escludi=None) -> models.QuerySet["Servizio"]:
@@ -129,6 +171,21 @@ class Servizio(models.Model):
         ).first()
         if altro is not None:
             raise ValidationError(messaggio_sovrapposizione(altro))
+        if self.poll_send_date is not None:
+            if self.poll_send_date >= self.data_ora:
+                raise ValidationError(
+                    {
+                        "poll_send_date": "Il sondaggio deve partire prima "
+                        "dell'inizio del servizio."
+                    }
+                )
+            if self.poll_close_date and self.poll_close_date <= self.poll_send_date:
+                raise ValidationError(
+                    {
+                        "poll_close_date": "Il sondaggio deve chiudersi dopo "
+                        "essere stato inviato."
+                    }
+                )
 
 
 def descrivi_orario(servizio: Servizio) -> str:

@@ -63,7 +63,10 @@ src/
   badges answer 410 "Badge non valido".
 
 **servizio** (`src/servizio/models.py`)
-- `Servizio` — an event volunteers sign up for; on save, sends a Telegram availability poll.
+- `Servizio` — an event volunteers sign up for; sends a Telegram availability poll once it is
+  due: at `poll_send_date`, or 14 days before the start when empty (`ANTICIPO_SONDAGGIO`,
+  `Servizio.invio_sondaggio`). Due on save → sent by the post_save signal; otherwise the
+  bot's `send_scheduled_polls` job sends it later, so a whole year can be loaded in advance.
   End time is required and servizi may not overlap (`Servizio.sovrapposti()`, enforced in
   `Servizio.clean()` — so admin and web forms — and by the bot); the error links the clashing
   servizio's admin page. Old rows without an end occupy the rest of their day
@@ -95,7 +98,7 @@ src/
 
 Side effects (e.g. sending/updating polls when a `Servizio` is created or changed) are
 wired through Django **signals** — see `src/servizio/signals.py`.
-The availability poll is sent *during* the save (not `on_commit`) and a Telegram error
+When due, the availability poll is sent *during* the save (not `on_commit`) and a Telegram error
 propagates: callers create a `Servizio` inside `transaction.atomic()` so a failed poll rolls
 the servizio back (admin saves are already atomic).
 
@@ -117,7 +120,8 @@ as a Mini App; private chats only).
 **Callback handlers:** poll answers → `VolontarioServizioMap`; clock-in/clock-out buttons; task-start and checklist-toggle (broadcasts updates to all
 task volunteers).
 
-**Scheduled jobs (job_queue):** service reminders (~30 min before, with clock-in button),
+**Scheduled jobs (job_queue):** delayed availability polls (`send_scheduled_polls`, every
+minute, `Servizio.sondaggi_da_inviare()`), service reminders (~30 min before, with clock-in button),
 close expired polls, scheduled-task reminders (48h before), clock-out reminders (at end
 time), equipment reminders (day before, 8 PM), weekly summary (Monday 9 AM Rome),
 AllertaLOM weather-alert checks (per-category polling; see `src/tg_bot/allertalom.py`).
@@ -157,7 +161,9 @@ near the chosen servizio), members of the `Coordinatore` group see the servizi w
 still clocked in on `/app/` and can terminate one (`/app/servizi/<pk>/termina/`, confirmation
 `<dialog>`): everyone is clocked out, the servizio ends now and each volunteer gets a Telegram
 message; `/app/servizi/nuovo/` (staff users — `is_staff` — create a `Servizio` — name, type, start,
-end and optional poll closing; the post_save signal sends the poll, like `/nuovoservizio`;
+end, plus two pre-checked checkboxes, "Invia ora sondaggio" and "Chiudi sondaggio 12 ore prima
+dell'inizio": unchecking one asks for `poll_send_date` / `poll_close_date`
+(`_check_field.html`); the post_save signal or the bot job sends the poll;
 linked from home and the profile's `servizi` section; form `ServizioForm`),
 `/app/report/ore/` (hours report,
 requires the `servizio.view_report_ore` permission; Chart.js charts, per-volunteer CSV via `?formato=csv`, every `Timbratura` of the period as Excel via `?formato=xlsx`).

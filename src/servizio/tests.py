@@ -141,6 +141,98 @@ class ServizioPollSignalTests(TestCase):
         mock_notify.assert_not_called()
 
 
+class ServizioDelayedPollTests(TestCase):
+    """Polls of servizi loaded in advance go out 14 days before (or at poll_send_date)."""
+
+    def _crea(self, inizio, **kwargs):
+        return Servizio.objects.create(
+            nome="Servizio",
+            data_ora=inizio,
+            data_ora_fine=inizio + timedelta(hours=2),
+            **kwargs,
+        )
+
+    @patch("servizio.signals.send_availability_poll")
+    def test_near_servizio_sends_poll_on_create(self, mock_send):
+        servizio = self._crea(timezone.now() + timedelta(days=3))
+        mock_send.assert_called_once_with(servizio)
+
+    @patch("servizio.signals.send_availability_poll")
+    def test_far_servizio_does_not_send_on_create(self, mock_send):
+        servizio = self._crea(timezone.now() + timedelta(days=60))
+        mock_send.assert_not_called()
+        self.assertEqual(
+            servizio.invio_sondaggio, servizio.data_ora - timedelta(days=14)
+        )
+
+    @patch("servizio.signals.send_availability_poll")
+    def test_explicit_send_date_in_past_sends(self, mock_send):
+        servizio = self._crea(
+            timezone.now() + timedelta(days=60),
+            poll_send_date=timezone.now() - timedelta(minutes=1),
+        )
+        mock_send.assert_called_once_with(servizio)
+
+    @patch("servizio.signals.send_availability_poll")
+    def test_moving_send_date_into_past_sends_on_save(self, mock_send):
+        servizio = self._crea(timezone.now() + timedelta(days=60))
+        mock_send.assert_not_called()
+        servizio.poll_send_date = timezone.now() - timedelta(minutes=1)
+        servizio.save()
+        mock_send.assert_called_once_with(servizio)
+
+    @patch("servizio.signals.send_availability_poll")
+    def test_editing_started_servizio_does_not_send(self, mock_send):
+        servizio = self._crea(timezone.now() - timedelta(hours=1), send_message=False)
+        servizio.send_message = True
+        servizio.save()
+        mock_send.assert_not_called()
+
+    @patch("servizio.signals.send_availability_poll")
+    def test_sondaggi_da_inviare(self, mock_send):
+        now = timezone.now()
+        dovuto = self._crea(now + timedelta(days=60))
+        Servizio.objects.filter(pk=dovuto.pk).update(
+            poll_send_date=now - timedelta(minutes=1)
+        )
+        automatico = self._crea(now + timedelta(days=20))
+        Servizio.objects.filter(pk=automatico.pk).update(
+            data_ora=now + timedelta(days=13)
+        )
+        self._crea(now + timedelta(days=60))  # non ancora
+        self._crea(now + timedelta(days=61), send_message=False)
+        self._crea(now + timedelta(days=62), poll_id="gia-inviato")
+        vicino = self._crea(now + timedelta(days=30))
+        Servizio.objects.filter(pk=vicino.pk).update(data_ora=now + timedelta(hours=6))
+
+        self.assertEqual(set(Servizio.sondaggi_da_inviare(now)), {dovuto, automatico})
+
+    def test_clean_rejects_send_date_after_start(self):
+        inizio = timezone.now() + timedelta(days=30)
+        servizio = Servizio(
+            nome="Servizio",
+            data_ora=inizio,
+            data_ora_fine=inizio + timedelta(hours=2),
+            poll_send_date=inizio,
+        )
+        with self.assertRaises(ValidationError) as ctx:
+            servizio.clean()
+        self.assertIn("poll_send_date", ctx.exception.message_dict)
+
+    def test_clean_rejects_close_before_send(self):
+        inizio = timezone.now() + timedelta(days=30)
+        servizio = Servizio(
+            nome="Servizio",
+            data_ora=inizio,
+            data_ora_fine=inizio + timedelta(hours=2),
+            poll_send_date=inizio - timedelta(days=5),
+            poll_close_date=inizio - timedelta(days=6),
+        )
+        with self.assertRaises(ValidationError) as ctx:
+            servizio.clean()
+        self.assertIn("poll_close_date", ctx.exception.message_dict)
+
+
 class TimbraturaLinkConstraintTests(TestCase):
     def test_at_most_one_link(self):
         volontario = Volontario.objects.create(

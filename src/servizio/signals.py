@@ -5,11 +5,22 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models.signals import post_save, pre_delete, pre_save
 from django.dispatch import receiver
+from django.utils import timezone
 from telegram import Bot
 
 from .models import ChecklistItem, ChecklistTemplateItem, ScheduledTask, Servizio
 
 logger = logging.getLogger(__name__)
+
+
+POLL_OPTIONS = ["✅ Sì", "❌ No"]
+
+
+def testo_sondaggio(nome, data_ora) -> str:
+    """Domanda del sondaggio di disponibilità (stessa per il segnale e per il bot)."""
+    return (
+        f"📢 {nome} - {timezone.localtime(data_ora):%d/%m/%Y %H:%M}\nSei disponibile?"
+    )
 
 
 async def _send_poll(servizio_nome, servizio_data_ora):
@@ -32,8 +43,8 @@ async def _send_poll(servizio_nome, servizio_data_ora):
         message = await bot.send_poll(
             chat_id=chat_id,
             message_thread_id=thread_id,
-            question=f"📢 {servizio_nome} - {servizio_data_ora:%d/%m/%Y %H:%M}\nSei disponibile?",
-            options=["✅ Sì", "❌ No"],
+            question=testo_sondaggio(servizio_nome, servizio_data_ora),
+            options=POLL_OPTIONS,
             is_anonymous=False,
             allows_multiple_answers=False,
         )
@@ -131,21 +142,28 @@ def pre_servizio_created(sender, instance, **kwargs) -> None:
 
 @receiver(post_save, sender=Servizio)
 def servizio_created(sender, instance, created, **kwargs):
-    """Send the availability poll on creation, or refresh it when the servizio changes."""
+    """Send the availability poll once it is due, or refresh it when the servizio changes.
+
+    A poll is due 14 days before the start (or at `poll_send_date`): a servizio
+    loaded months ahead gets no poll now, the bot's `send_scheduled_polls` job
+    sends it later.
+    """
+    now = timezone.now()
+    if (
+        instance.send_message
+        and not instance.poll_id
+        and instance.sondaggio_dovuto(now)
+        # On edits, never open a poll for a servizio that has already started.
+        and (created or instance.data_ora > now)
+    ):
+        logger.info(f"Poll due for servizio {instance.pkid}, sending it")
+        send_availability_poll(instance)
+        return
     if created:
-        if not instance.poll_id and instance.send_message:
-            logger.info(f"New servizio created: {instance.nome}, sending poll")
-            send_availability_poll(instance)
         return
 
     previous = getattr(instance, "_pre_save_instance", None)
     if previous is None:
-        return
-
-    # send_message was just turned on and no poll exists yet: send a fresh poll.
-    if instance.send_message and not previous.send_message and not instance.poll_id:
-        logger.info(f"send_message enabled for servizio {instance.pkid}, sending poll")
-        send_availability_poll(instance)
         return
 
     # Poll content changed while an open poll exists: post a follow-up update.

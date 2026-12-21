@@ -466,3 +466,52 @@ class CheckAllerteTests(TestCase):
                 await bot.check_allerte(context)
             mock_fetch.assert_not_called()
         context.bot.send_message.assert_not_called()
+
+
+@override_settings(TELEGRAM_SURVEY_CHAT_ID=-100, TELEGRAM_SURVEY_THREAD_ID=None)
+class SendScheduledPollsTests(TestCase):
+    """Tests for the send_scheduled_polls job (delayed availability polls)."""
+
+    def _context(self, send_poll):
+        context = MagicMock()
+        context.bot.send_poll = send_poll
+        return context
+
+    async def _crea(self, giorni, **kwargs):
+        from servizio.models import Servizio
+
+        inizio = timezone.now() + timedelta(days=giorni)
+        with patch("servizio.signals.send_availability_poll"):
+            return await Servizio.objects.acreate(
+                nome="Servizio",
+                data_ora=inizio,
+                data_ora_fine=inizio + timedelta(hours=2),
+                **kwargs,
+            )
+
+    async def test_due_poll_is_sent_and_stored(self):
+        servizio = await self._crea(10)
+        message = MagicMock(message_id=42)
+        message.poll.id = "poll-42"
+        send_poll = AsyncMock(return_value=message)
+
+        await bot.send_scheduled_polls(self._context(send_poll))
+
+        send_poll.assert_awaited_once()
+        self.assertEqual(send_poll.await_args.kwargs["chat_id"], -100)
+        await servizio.arefresh_from_db()
+        self.assertEqual(servizio.poll_id, "poll-42")
+        self.assertEqual(servizio.poll_message_id, 42)
+
+    async def test_not_due_poll_is_not_sent(self):
+        await self._crea(60)
+        send_poll = AsyncMock()
+        await bot.send_scheduled_polls(self._context(send_poll))
+        send_poll.assert_not_awaited()
+
+    async def test_telegram_error_leaves_poll_pending(self):
+        servizio = await self._crea(10)
+        send_poll = AsyncMock(side_effect=RuntimeError("boom"))
+        await bot.send_scheduled_polls(self._context(send_poll))
+        await servizio.arefresh_from_db()
+        self.assertIsNone(servizio.poll_id)

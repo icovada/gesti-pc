@@ -99,7 +99,14 @@ def _servizi(volontario, now: datetime) -> list[list[str]]:
             and not s.poll_closed
         ):
             summary, status = f"❓ {s.nome}", "TENTATIVE"
-            nota = "Non hai ancora risposto: rispondi al sondaggio su Telegram."
+            if s.poll_id:
+                nota = "Non hai ancora risposto: rispondi al sondaggio su Telegram."
+            else:
+                invio = timezone.localtime(max(s.invio_sondaggio, now))
+                nota = (
+                    "Il sondaggio di disponibilità arriverà su Telegram "
+                    f"il {invio:%d/%m}."
+                )
         else:
             continue  # ha risposto No, oppure non ha partecipato
         fine = (

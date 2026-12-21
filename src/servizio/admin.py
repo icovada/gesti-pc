@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.utils import timezone
 
 from magazzino.models import RequisitoServizioType, volontario_ha_dotazioni_per_servizio
 
@@ -43,11 +44,20 @@ class ServizioAdmin(admin.ModelAdmin):
         "data_ora",
         "data_ora_fine",
         "send_message",
+        "invio_sondaggio_display",
         "volontari_count",
     ]
     list_filter = ["type", "data_ora", "send_message"]
     search_fields = ["nome"]
     date_hierarchy = "data_ora"
+
+    @admin.display(description="Sondaggio")
+    def invio_sondaggio_display(self, obj):
+        if obj.poll_id:
+            return "inviato"
+        if not obj.send_message:
+            return "—"
+        return f"dal {timezone.localtime(obj.invio_sondaggio):%d/%m/%Y %H:%M}"
 
     def volontari_count(self, obj):
         return obj.volontari.count()

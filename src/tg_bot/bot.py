@@ -39,6 +39,7 @@ from webapp import push
 from webapp.models import CalendarioToken
 from .models import AllertaMeteoStato, LoginToken, TelegramUser
 from servizio.models import (
+    CHIUSURA_SONDAGGIO_PRIMA,
     ChecklistItem,
     ScheduledTask,
     Servizio,
@@ -47,6 +48,7 @@ from servizio.models import (
     VolontarioServizioMap,
     descrivi_orario,
 )
+from servizio.signals import POLL_OPTIONS, testo_sondaggio
 from servizio.timbrature import servizi_in_corso
 from volontario.models import Volontario
 
@@ -841,24 +843,24 @@ async def _create_servizio(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         except ServizioType.DoesNotExist:
             pass
 
-    def create() -> Servizio | None:
-        """Create the servizio, or return the one already in that slot."""
+    def create() -> tuple[Servizio, bool]:
+        """Create the servizio; (servizio, True), or (the one in that slot, False)."""
         # The poll is sent while saving: if Telegram fails, roll the servizio back.
         with transaction.atomic():
             altro = Servizio.sovrapposti(service_datetime, end_datetime).first()
             if altro is not None:
-                return altro
-            Servizio.objects.create(
+                return altro, False
+            servizio = Servizio.objects.create(
                 nome=nome,
                 data_ora=service_datetime,
                 data_ora_fine=end_datetime,
                 poll_close_date=poll_close_date,
                 type=servizio_type,
             )
-            return None
+            return servizio, True
 
     try:
-        altro = await sync_to_async(create)()
+        servizio, creato = await sync_to_async(create)()
     except Exception:
         logger.exception("Failed to create servizio from /nuovoservizio")
         await update.message.reply_text(
@@ -867,9 +869,9 @@ async def _create_servizio(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
         _clear_servizio_data(context)
         return ConversationHandler.END
-    if altro is not None:
+    if not creato:
         await update.message.reply_text(
-            _testo_sovrapposizione(altro), parse_mode="HTML"
+            _testo_sovrapposizione(servizio), parse_mode="HTML"
         )
         _clear_servizio_data(context)
         return ConversationHandler.END
@@ -881,6 +883,13 @@ async def _create_servizio(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         if poll_close_date
         else ""
     )
+    if servizio.poll_id or not servizio.send_message:
+        poll_line = "Il sondaggio di disponibilità è stato inviato."
+    else:
+        invio = timezone.localtime(servizio.invio_sondaggio)
+        poll_line = (
+            f"Il sondaggio di disponibilità sarà inviato il {invio:%d/%m/%Y %H:%M}."
+        )
     await update.message.reply_text(
         f"✅ Servizio creato!\n\n"
         f"📌 {nome}\n"
@@ -888,7 +897,7 @@ async def _create_servizio(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         f"📅 Inizio: {service_datetime:%d/%m/%Y %H:%M}\n"
         f"{end_line}"
         f"{poll_close_line}\n"
-        f"Il sondaggio di disponibilità è stato inviato."
+        f"{poll_line}"
     )
 
     _clear_servizio_data(context)
@@ -1016,10 +1025,45 @@ async def handle_clock_out_callback(
     logger.info(f"Clock-out via button: {volontario.nome}")
 
 
+async def send_scheduled_polls(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Send the availability polls that have become due (14 days before, by default).
+
+    Servizi loaded well in advance get no poll when saved; this job sends it
+    once `Servizio.invio_sondaggio` is reached. A Telegram error is retried on
+    the next run.
+    """
+    chat_id = getattr(settings, "TELEGRAM_SURVEY_CHAT_ID", None)
+    if not chat_id:
+        return
+    thread_id = getattr(settings, "TELEGRAM_SURVEY_THREAD_ID", None)
+
+    async for servizio in Servizio.sondaggi_da_inviare():
+        try:
+            message = await context.bot.send_poll(
+                chat_id=chat_id,
+                message_thread_id=thread_id,
+                question=testo_sondaggio(servizio.nome, servizio.data_ora),
+                options=POLL_OPTIONS,
+                is_anonymous=False,
+                allows_multiple_answers=False,
+            )
+        except Exception:
+            logger.exception(
+                f"Failed to send scheduled poll for servizio {servizio.pkid}"
+            )
+            continue
+        servizio.poll_id = message.poll.id
+        servizio.poll_message_id = message.message_id
+        await servizio.asave(update_fields=["poll_id", "poll_message_id"])
+        logger.info(
+            f"Sent scheduled poll {servizio.poll_id} for servizio {servizio.pkid}"
+        )
+
+
 async def close_expired_polls(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Close polls that have reached their poll_close_date or are starting within 12 hours."""
     now = timezone.now()
-    cutoff = now + timedelta(hours=12)
+    cutoff = now + CHIUSURA_SONDAGGIO_PRIMA
 
     # Find servizi with open polls that either:
     # 1. Have a poll_close_date that has passed, or
@@ -1962,6 +2006,7 @@ def create_application() -> Application:
     # Schedule jobs
     job_queue = application.job_queue
     job_queue.run_repeating(send_servizio_reminders, interval=60, first=10)
+    job_queue.run_repeating(send_scheduled_polls, interval=60, first=12)
     job_queue.run_repeating(close_expired_polls, interval=300, first=15)
     job_queue.run_repeating(send_scheduled_task_reminders, interval=60, first=20)
     job_queue.run_repeating(send_clock_out_reminders, interval=60, first=30)

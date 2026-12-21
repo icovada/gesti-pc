@@ -475,9 +475,62 @@ class ServizioNuovoTests(WebappTestCase):
             "data_ora_fine": (self.inizio + timedelta(hours=4)).strftime(
                 "%Y-%m-%dT%H:%M"
             ),
+            "invia_ora": "on",
+            "chiusura_automatica": "on",
             **extra,
         }
+        data = {k: v for k, v in data.items() if v is not None}
         return self.client.post(self.url, data)
+
+    @patch("servizio.signals.send_availability_poll")
+    def test_scheduled_send_defers_poll(self, mock_send):
+        self.inizio += timedelta(days=60)
+        invio = self.inizio - timedelta(days=10)
+        response = self.post(
+            invia_ora=None, poll_send_date=invio.strftime("%Y-%m-%dT%H:%M")
+        )
+        self.assertRedirects(response, reverse("webapp:home"))
+        servizio = Servizio.objects.get()
+        self.assertEqual(servizio.poll_send_date, invio)
+        mock_send.assert_not_called()
+
+    @patch("servizio.signals.send_availability_poll")
+    def test_send_now_far_servizio_sends_poll(self, mock_send):
+        self.inizio += timedelta(days=60)
+        self.post()
+        mock_send.assert_called_once_with(Servizio.objects.get())
+
+    @patch("servizio.signals.send_availability_poll")
+    def test_manual_close_date_is_stored(self, mock_send):
+        chiusura = self.inizio - timedelta(days=1)
+        response = self.post(
+            chiusura_automatica=None,
+            poll_close_date=chiusura.strftime("%Y-%m-%dT%H:%M"),
+        )
+        self.assertRedirects(response, reverse("webapp:home"))
+        self.assertEqual(Servizio.objects.get().poll_close_date, chiusura)
+
+    def test_close_date_ignored_when_automatic(self):
+        with patch("servizio.signals.send_availability_poll"):
+            self.post(
+                poll_close_date=(self.inizio - timedelta(days=1)).strftime(
+                    "%Y-%m-%dT%H:%M"
+                )
+            )
+        self.assertIsNone(Servizio.objects.get().poll_close_date)
+
+    def test_unchecked_send_now_requires_valid_time(self):
+        fmt = "%Y-%m-%dT%H:%M"
+        casi = [
+            "",
+            (timezone.localtime() - timedelta(hours=1)).strftime(fmt),
+            (self.inizio + timedelta(hours=1)).strftime(fmt),
+        ]
+        for valore in casi:
+            with self.subTest(valore=valore):
+                response = self.post(invia_ora=None, poll_send_date=valore)
+                self.assertIn("poll_send_date", response.context["form"].errors)
+        self.assertFalse(Servizio.objects.exists())
 
     def altro(self, inizio, fine=None, nome="Fiera"):
         return Servizio.objects.create(
@@ -559,12 +612,17 @@ class ServizioNuovoTests(WebappTestCase):
         casi = [
             {"data_ora": (timezone.localtime() - timedelta(days=1)).strftime(fmt)},
             {"data_ora_fine": (self.inizio - timedelta(hours=1)).strftime(fmt)},
-            {"poll_close_date": (self.inizio + timedelta(hours=1)).strftime(fmt)},
             {
+                "chiusura_automatica": None,
+                "poll_close_date": (self.inizio + timedelta(hours=1)).strftime(fmt),
+            },
+            {
+                "chiusura_automatica": None,
                 "poll_close_date": (timezone.localtime() - timedelta(hours=1)).strftime(
                     fmt
-                )
+                ),
             },
+            {"chiusura_automatica": None, "poll_close_date": ""},
             {"nome": "ab"},
         ]
         for extra in casi:

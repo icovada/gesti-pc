@@ -411,11 +411,15 @@ def servizio_nuovo(request):
             )
             return render(request, "webapp/servizio_nuovo.html", {"form": form})
         logger.info("Servizio %s creato dall'app da %s", servizio.pk, request.user)
-        messages.success(
-            request,
-            f"Servizio «{servizio.nome}» creato: il sondaggio di disponibilità "
-            "è stato inviato nel gruppo.",
-        )
+        if servizio.poll_id:
+            esito = "il sondaggio di disponibilità è stato inviato nel gruppo."
+        else:
+            invio = timezone.localtime(servizio.invio_sondaggio)
+            esito = (
+                "il sondaggio di disponibilità sarà inviato nel gruppo il "
+                f"{invio:%d/%m/%Y alle %H:%M}."
+            )
+        messages.success(request, f"Servizio «{servizio.nome}» creato: {esito}")
         return redirect("webapp:home")
     return render(request, "webapp/servizio_nuovo.html", {"form": form})
 

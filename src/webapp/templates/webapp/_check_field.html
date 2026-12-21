@@ -1,0 +1,10 @@
+{# Casella spuntata = valore automatico; tolta la spunta compare il campo, obbligatorio. #}
+<div class="field">
+    <label class="check">{{ check }} {{ check.label }}</label>
+</div>
+<div class="field{% if field.errors %} has-error{% endif %}" data-se-non-spuntato="{{ check.id_for_label }}"{% if check.value %} hidden{% endif %}>
+    <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+    {{ field }}
+    {% if field.help_text %}<div class="field-help">{{ field.help_text }}</div>{% endif %}
+    {% for e in field.errors %}<div class="field-error">{{ e }}</div>{% endfor %}
+</div>
