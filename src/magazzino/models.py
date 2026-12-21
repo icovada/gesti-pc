@@ -16,7 +16,7 @@ class TipoDotazione(models.Model):
         ordering = ["nome"]
 
     def __str__(self) -> str:
-        return self.nome
+        return str(self.nome)
 
 
 class Dotazione(models.Model):

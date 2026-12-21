@@ -2,14 +2,15 @@ import secrets
 from uuid import uuid4
 
 from django.conf import settings
+from django.contrib import admin
 from django.db import models
+from django.db.models.functions import Upper
+from django.forms import ValidationError
 from django.urls import reverse
 from django.utils import timezone
-from django.db.models.functions import Upper
-from django.contrib import admin
-from django.forms import ValidationError
 
 from .codicefiscale import CodiceFiscale
+
 # Create your models here.
 
 

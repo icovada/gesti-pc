@@ -7,7 +7,7 @@ Telegram sono gestiti dal job in :mod:`tg_bot.bot`.
 """
 
 import logging
-from datetime import datetime, timedelta, timezone as dt_timezone
+from datetime import UTC, datetime, timedelta
 from xml.etree import ElementTree
 
 import httpx
@@ -61,7 +61,7 @@ def parse_forecast(xml_text: str) -> list[dict]:
         if dt_raw is None or cd_raw is None:
             continue
         try:
-            dt = datetime.fromtimestamp(int(dt_raw) / 1000, tz=dt_timezone.utc)
+            dt = datetime.fromtimestamp(int(dt_raw) / 1000, tz=UTC)
             cd_livello = int(cd_raw)
         except (ValueError, TypeError):
             continue

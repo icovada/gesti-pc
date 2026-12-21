@@ -1,10 +1,14 @@
 import logging
 from collections import defaultdict
-from datetime import time as dt_time, timedelta
+from datetime import time as dt_time
+from datetime import timedelta
 from enum import Enum, auto
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.db.models import Q
 from django.utils import timezone
 from telegram import (
     BotCommand,
@@ -27,14 +31,6 @@ from telegram.ext import (
     filters,
 )
 
-from django.conf import settings
-from django.contrib.auth import get_user_model
-from django.db.models import Q
-
-from tg_bot import allertalom
-from webapp import push
-from webapp.models import CalendarioToken
-from .models import AllertaMeteoStato, LoginToken, TelegramUser
 from servizio.models import (
     CHIUSURA_SONDAGGIO_PRIMA,
     ChecklistItem,
@@ -45,7 +41,12 @@ from servizio.models import (
 )
 from servizio.signals import POLL_OPTIONS, testo_sondaggio
 from servizio.timbrature import servizi_in_corso
+from tg_bot import allertalom
 from volontario.models import Volontario
+from webapp import push
+from webapp.models import CalendarioToken
+
+from .models import AllertaMeteoStato, LoginToken, TelegramUser
 
 User = get_user_model()
 

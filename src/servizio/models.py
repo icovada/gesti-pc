@@ -7,7 +7,6 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html
 
-
 from volontario.models import Volontario
 
 # Il sondaggio di disponibilità parte di norma 14 giorni prima del servizio...
@@ -287,7 +286,7 @@ class Incarico(models.Model):
         ordering = ["nome"]
 
     def __str__(self) -> str:
-        return self.nome
+        return str(self.nome)
 
     @classmethod
     def per_volontario(cls, volontario: Volontario) -> models.QuerySet["Incarico"]:
