@@ -1,7 +1,6 @@
-import html
 import logging
 from collections import defaultdict
-from datetime import datetime, time as dt_time, timedelta
+from datetime import time as dt_time, timedelta
 from enum import Enum, auto
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
@@ -28,10 +27,8 @@ from telegram.ext import (
     filters,
 )
 
-from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.db import transaction
 from django.db.models import Q
 
 from tg_bot import allertalom
@@ -43,10 +40,8 @@ from servizio.models import (
     ChecklistItem,
     ScheduledTask,
     Servizio,
-    ServizioType,
     Timbratura,
     VolontarioServizioMap,
-    descrivi_orario,
 )
 from servizio.signals import POLL_OPTIONS, testo_sondaggio
 from servizio.timbrature import servizi_in_corso
@@ -59,13 +54,6 @@ logger = logging.getLogger(__name__)
 
 class ConversationState(Enum):
     WAITING_CODICE_FISCALE = auto()
-    WAITING_SERVIZIO_TYPE = auto()
-    WAITING_SERVIZIO_NEW_TYPE = auto()
-    WAITING_SERVIZIO_NAME = auto()
-    WAITING_SERVIZIO_DATE = auto()
-    WAITING_SERVIZIO_TIME = auto()
-    WAITING_SERVIZIO_END_TIME = auto()
-    WAITING_SERVIZIO_POLL_CLOSE_DATE = auto()
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int | None:
@@ -250,14 +238,10 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             await update.message.reply_text(
                 "📋 Comandi disponibili:\n\n"
                 "/start - Avvia il bot\n"
-                "/profilo - Visualizza il tuo profilo\n"
                 "/entrata - Registra entrata\n"
                 "/uscita - Registra uscita\n"
-                "/ore - Riepilogo ore del mese\n"
-                "/nuovoservizio - Crea un nuovo servizio\n"
                 "/agenda - I tuoi prossimi impegni (14 giorni)\n"
                 "/calendario - Collega i tuoi impegni al calendario\n"
-                "/app - Apri l'app web\n"
                 "/login - Ottieni link di accesso al sito\n"
                 "/help - Mostra questo messaggio"
             )
@@ -269,47 +253,6 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         "📋 Comandi disponibili:\n\n"
         "/start - Avvia il bot e associa il tuo account\n"
         "/help - Mostra questo messaggio"
-    )
-
-
-async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Show user profile."""
-    user = update.effective_user
-
-    try:
-        tg_user = await TelegramUser.objects.select_related("volontario").aget(
-            telegram_id=user.id
-        )
-    except TelegramUser.DoesNotExist:
-        await update.message.reply_text(
-            "❌ Non sei ancora registrato.\nUsa /start per associare il tuo account."
-        )
-        return
-
-    if not tg_user.is_linked:
-        await update.message.reply_text(
-            "❌ Il tuo account Telegram non è ancora associato.\n"
-            "Usa /start per completare l'associazione."
-        )
-        return
-
-    volontario = tg_user.volontario
-    # Need to fetch related org separately for async
-    org_name = "Non assegnata"
-    if volontario.fkorganizzazione_id:
-        from volontario.models import Organizzazione
-
-        try:
-            org = await Organizzazione.objects.aget(pk=volontario.fkorganizzazione_id)
-            org_name = org.name
-        except Organizzazione.DoesNotExist:
-            pass
-
-    await update.message.reply_text(
-        f"👤 Il tuo profilo:\n\n"
-        f"Nome: {volontario.nome} {volontario.cognome}\n"
-        f"Codice Fiscale: {volontario.codice_fiscale}\n"
-        f"Organizzazione: {org_name}"
     )
 
 
@@ -416,50 +359,6 @@ async def clock_out(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     )
 
 
-async def hours_summary(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Show hours summary for current month."""
-    volontario = await get_linked_volontario(update)
-    if not volontario:
-        return
-
-    now = timezone.now()
-    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-
-    # Get completed entries for this month
-    entries = Timbratura.objects.filter(
-        fkvolontario=volontario,
-        clock_in__gte=month_start,
-        clock_out__isnull=False,
-    )
-
-    total_minutes = 0
-    entry_count = 0
-    async for entry in entries:
-        total_minutes += entry.duration or 0
-        entry_count += 1
-
-    # Check for open entry
-    open_entry = await Timbratura.objects.filter(
-        fkvolontario=volontario,
-        clock_out__isnull=True,
-    ).afirst()
-
-    hours = int(total_minutes // 60)
-    minutes = int(total_minutes % 60)
-
-    month_name = timezone.localtime(now).strftime("%B %Y")
-    message = (
-        f"📊 Riepilogo ore - {month_name}\n\n"
-        f"Totale: {hours}h {minutes}m\n"
-        f"Sessioni completate: {entry_count}"
-    )
-
-    if open_entry:
-        message += f"\n\n⏱️ Entrata in corso dalle {timezone.localtime(open_entry.clock_in):%H:%M}"
-
-    await update.message.reply_text(message)
-
-
 async def login(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Generate a one-time login link for web access."""
     user = update.effective_user
@@ -503,30 +402,6 @@ def get_webapp_url() -> str | None:
     return f"{settings.SITE_URL.rstrip('/')}/app/"
 
 
-async def open_webapp(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Send a button that opens the web app as a Telegram Mini App."""
-    url = get_webapp_url()
-    if url is None:
-        await update.message.reply_text(
-            "❌ L'app web non è disponibile: il sito non è configurato in HTTPS."
-        )
-        return
-
-    # Mini App buttons are only allowed in private chats.
-    if update.effective_chat.type != "private":
-        await update.message.reply_text(
-            "📱 Scrivimi in privato e usa /app per aprire l'app."
-        )
-        return
-
-    await update.message.reply_text(
-        "📱 Apri GestiPC:",
-        reply_markup=InlineKeyboardMarkup(
-            [[InlineKeyboardButton("Apri app", web_app=WebAppInfo(url=url))]]
-        ),
-    )
-
-
 async def calendario(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send the volunteer's personal iCal subscription link."""
     # The link is a credential: never post it in a group.
@@ -562,358 +437,6 @@ async def calendario(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
             [[InlineKeyboardButton("Aggiungi a Google Calendar", url=google)]]
         ),
     )
-
-
-def _can_create_servizio(volontario: Volontario) -> bool:
-    """Only staff users can create a Servizio."""
-    user = volontario.user
-    return user is not None and user.is_staff
-
-
-def _testo_sovrapposizione(altro: Servizio) -> str:
-    """Message (HTML) linking the servizio that already occupies the time slot."""
-    url = f"{settings.SITE_URL.rstrip('/')}{altro.get_admin_url()}"
-    return (
-        "❌ In questa fascia oraria c'è già il servizio "
-        f'<a href="{html.escape(url)}">{html.escape(altro.nome)}</a> '
-        f"({descrivi_orario(altro)}).\n\n"
-        "Riprova con /nuovoservizio scegliendo un altro orario."
-    )
-
-
-async def nuovo_servizio(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    """Start the new service creation flow."""
-    volontario = await get_linked_volontario(update)
-    if not volontario:
-        return ConversationHandler.END
-
-    if not await sync_to_async(_can_create_servizio)(volontario):
-        await update.message.reply_text(
-            "❌ Solo lo staff può creare servizi.\n"
-            "Chiedi a un responsabile se ti serve."
-        )
-        return ConversationHandler.END
-
-    # Build inline keyboard with existing types + "Nuovo tipo"
-    types = []
-    async for st in ServizioType.objects.all().order_by("nome"):
-        types.append(st)
-
-    buttons = [
-        [InlineKeyboardButton(st.nome, callback_data=f"stype:{st.pkid}")]
-        for st in types
-    ]
-    buttons.append([InlineKeyboardButton("➕ Nuovo tipo", callback_data="stype:new")])
-
-    await update.message.reply_text(
-        "📋 Creazione nuovo servizio\n\nSeleziona il tipo di servizio:",
-        reply_markup=InlineKeyboardMarkup(buttons),
-    )
-    return ConversationState.WAITING_SERVIZIO_TYPE.value
-
-
-async def handle_servizio_type_callback(
-    update: Update, context: ContextTypes.DEFAULT_TYPE
-) -> int:
-    """Handle service type selection from inline keyboard."""
-    query = update.callback_query
-    await query.answer()
-
-    data = query.data
-    if not data.startswith("stype:"):
-        return ConversationState.WAITING_SERVIZIO_TYPE.value
-
-    choice = data.split(":", 1)[1]
-
-    if choice == "new":
-        await query.edit_message_text(
-            "📋 Creazione nuovo servizio\n\n"
-            "Inserisci il nome del nuovo tipo di servizio:"
-        )
-        return ConversationState.WAITING_SERVIZIO_NEW_TYPE.value
-
-    # Existing type selected
-    try:
-        servizio_type = await ServizioType.objects.aget(pkid=choice)
-    except ServizioType.DoesNotExist:
-        await query.edit_message_text(
-            "❌ Tipo non trovato. Riprova con /nuovoservizio."
-        )
-        return ConversationHandler.END
-
-    context.user_data["servizio_type_id"] = str(servizio_type.pkid)
-    await query.edit_message_text(
-        f"Tipo: {servizio_type.nome}\n\nInserisci il nome del servizio:"
-    )
-    return ConversationState.WAITING_SERVIZIO_NAME.value
-
-
-async def handle_servizio_new_type(
-    update: Update, context: ContextTypes.DEFAULT_TYPE
-) -> int:
-    """Handle new service type name input."""
-    nome = update.message.text.strip()
-
-    if len(nome) < 2:
-        await update.message.reply_text(
-            "❌ Il nome del tipo deve essere di almeno 2 caratteri.\n"
-            "Riprova o usa /annulla per annullare."
-        )
-        return ConversationState.WAITING_SERVIZIO_NEW_TYPE.value
-
-    if len(nome) > 150:
-        await update.message.reply_text(
-            "❌ Il nome del tipo non può superare i 150 caratteri.\n"
-            "Riprova o usa /annulla per annullare."
-        )
-        return ConversationState.WAITING_SERVIZIO_NEW_TYPE.value
-
-    servizio_type, created = await ServizioType.objects.aget_or_create(nome=nome)
-    context.user_data["servizio_type_id"] = str(servizio_type.pkid)
-
-    label = "Nuovo tipo creato" if created else "Tipo esistente selezionato"
-    await update.message.reply_text(
-        f"{label}: {servizio_type.nome}\n\nInserisci il nome del servizio:"
-    )
-    return ConversationState.WAITING_SERVIZIO_NAME.value
-
-
-async def handle_servizio_name(
-    update: Update, context: ContextTypes.DEFAULT_TYPE
-) -> int:
-    """Handle service name input."""
-    nome = update.message.text.strip()
-
-    if len(nome) < 3:
-        await update.message.reply_text(
-            "❌ Il nome deve essere di almeno 3 caratteri.\n"
-            "Riprova o usa /annulla per annullare."
-        )
-        return ConversationState.WAITING_SERVIZIO_NAME.value
-
-    if len(nome) > 150:
-        await update.message.reply_text(
-            "❌ Il nome non può superare i 150 caratteri.\n"
-            "Riprova o usa /annulla per annullare."
-        )
-        return ConversationState.WAITING_SERVIZIO_NAME.value
-
-    context.user_data["servizio_nome"] = nome
-
-    await update.message.reply_text(
-        f"Nome: {nome}\n\nInserisci la data del servizio (formato: GG/MM/AAAA):"
-    )
-    return ConversationState.WAITING_SERVIZIO_DATE.value
-
-
-async def handle_servizio_date(
-    update: Update, context: ContextTypes.DEFAULT_TYPE
-) -> int:
-    """Handle service date input."""
-    date_text = update.message.text.strip()
-
-    # Parse date
-    try:
-        service_date = datetime.strptime(date_text, "%d/%m/%Y").date()
-    except ValueError:
-        await update.message.reply_text(
-            "❌ Formato data non valido.\n"
-            "Usa il formato GG/MM/AAAA (es. 25/01/2026).\n\n"
-            "Riprova o usa /annulla per annullare."
-        )
-        return ConversationState.WAITING_SERVIZIO_DATE.value
-
-    context.user_data["servizio_date"] = service_date
-
-    await update.message.reply_text(
-        f"Data: {service_date:%d/%m/%Y}\n\n"
-        "Inserisci l'ora del servizio (formato: HH:MM):"
-    )
-    return ConversationState.WAITING_SERVIZIO_TIME.value
-
-
-async def handle_servizio_time(
-    update: Update, context: ContextTypes.DEFAULT_TYPE
-) -> int:
-    """Handle service start time input."""
-    time_text = update.message.text.strip()
-
-    try:
-        service_time = datetime.strptime(time_text, "%H:%M").time()
-    except ValueError:
-        await update.message.reply_text(
-            "❌ Formato ora non valido.\n"
-            "Usa il formato HH:MM (es. 14:30).\n\n"
-            "Riprova o usa /annulla per annullare."
-        )
-        return ConversationState.WAITING_SERVIZIO_TIME.value
-
-    service_date = context.user_data.get("servizio_date")
-    service_datetime = timezone.make_aware(datetime.combine(service_date, service_time))
-    context.user_data["servizio_datetime"] = service_datetime
-
-    await update.message.reply_text(
-        f"Inizio: {service_datetime:%d/%m/%Y %H:%M}\n\n"
-        "Inserisci l'ora di fine (formato: HH:MM):"
-    )
-    return ConversationState.WAITING_SERVIZIO_END_TIME.value
-
-
-async def handle_servizio_end_time(
-    update: Update, context: ContextTypes.DEFAULT_TYPE
-) -> int:
-    """Handle service end time input and create the service."""
-    time_text = update.message.text.strip()
-
-    try:
-        end_time = datetime.strptime(time_text, "%H:%M").time()
-    except ValueError:
-        await update.message.reply_text(
-            "❌ Formato ora non valido.\n"
-            "Usa il formato HH:MM (es. 18:00).\n\n"
-            "Riprova o usa /annulla per annullare."
-        )
-        return ConversationState.WAITING_SERVIZIO_END_TIME.value
-
-    service_datetime = context.user_data.get("servizio_datetime")
-    # If end time is earlier than start, assume it falls on the next day
-    end_date = service_datetime.date()
-    if end_time <= service_datetime.time():
-        end_date = end_date + timedelta(days=1)
-    end_datetime = timezone.make_aware(datetime.combine(end_date, end_time))
-
-    altro = await Servizio.sovrapposti(service_datetime, end_datetime).afirst()
-    if altro is not None:
-        await update.message.reply_text(
-            _testo_sovrapposizione(altro), parse_mode="HTML"
-        )
-        _clear_servizio_data(context)
-        return ConversationHandler.END
-
-    context.user_data["servizio_end_datetime"] = end_datetime
-
-    await update.message.reply_text(
-        f"Fine: {end_datetime:%d/%m/%Y %H:%M}\n\n"
-        "Inserisci la data di chiusura del sondaggio (formato: GG/MM/AAAA HH:MM) o /salta per usare il default:"
-    )
-    return ConversationState.WAITING_SERVIZIO_POLL_CLOSE_DATE.value
-
-
-async def handle_servizio_poll_close_date(
-    update: Update, context: ContextTypes.DEFAULT_TYPE
-) -> int:
-    """Handle poll close date input and create the service."""
-    date_time_text = update.message.text.strip()
-
-    try:
-        poll_close_datetime = datetime.strptime(date_time_text, "%d/%m/%Y %H:%M")
-        poll_close_datetime = timezone.make_aware(poll_close_datetime)
-        context.user_data["servizio_poll_close_date"] = poll_close_datetime
-    except ValueError:
-        await update.message.reply_text(
-            "❌ Formato data/ora non valido.\n"
-            "Usa il formato GG/MM/AAAA HH:MM (es. 25/01/2026 18:00) o /salta per il default.\n\n"
-            "Riprova o usa /annulla per annullare."
-        )
-        return ConversationState.WAITING_SERVIZIO_POLL_CLOSE_DATE.value
-
-    return await _create_servizio(update, context)
-
-
-async def _skip_servizio_poll_close_date(
-    update: Update, context: ContextTypes.DEFAULT_TYPE
-) -> int:
-    """Handle /salta command to skip poll close date."""
-    context.user_data["servizio_poll_close_date"] = None
-    return await _create_servizio(update, context)
-
-
-async def _create_servizio(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    """Create the Servizio and send confirmation."""
-    nome = context.user_data.get("servizio_nome")
-    service_datetime = context.user_data.get("servizio_datetime")
-    end_datetime = context.user_data.get("servizio_end_datetime")
-    poll_close_date = context.user_data.get("servizio_poll_close_date")
-    type_id = context.user_data.get("servizio_type_id")
-
-    servizio_type = None
-    if type_id:
-        try:
-            servizio_type = await ServizioType.objects.aget(pkid=type_id)
-        except ServizioType.DoesNotExist:
-            pass
-
-    def create() -> tuple[Servizio, bool]:
-        """Create the servizio; (servizio, True), or (the one in that slot, False)."""
-        # The poll is sent while saving: if Telegram fails, roll the servizio back.
-        with transaction.atomic():
-            altro = Servizio.sovrapposti(service_datetime, end_datetime).first()
-            if altro is not None:
-                return altro, False
-            servizio = Servizio.objects.create(
-                nome=nome,
-                data_ora=service_datetime,
-                data_ora_fine=end_datetime,
-                poll_close_date=poll_close_date,
-                type=servizio_type,
-            )
-            return servizio, True
-
-    try:
-        servizio, creato = await sync_to_async(create)()
-    except Exception:
-        logger.exception("Failed to create servizio from /nuovoservizio")
-        await update.message.reply_text(
-            "❌ Non è stato possibile inviare il sondaggio, quindi il servizio "
-            "non è stato creato.\n\nRiprova tra qualche minuto con /nuovoservizio."
-        )
-        _clear_servizio_data(context)
-        return ConversationHandler.END
-    if not creato:
-        await update.message.reply_text(
-            _testo_sovrapposizione(servizio), parse_mode="HTML"
-        )
-        _clear_servizio_data(context)
-        return ConversationHandler.END
-
-    type_line = f"📂 {servizio_type.nome}\n" if servizio_type else ""
-    end_line = f"🏁 Fine: {end_datetime:%d/%m/%Y %H:%M}\n" if end_datetime else ""
-    poll_close_line = (
-        f"⏱️ Chiusura sondaggio: {poll_close_date:%d/%m/%Y %H:%M}\n"
-        if poll_close_date
-        else ""
-    )
-    if servizio.poll_id or not servizio.send_message:
-        poll_line = "Il sondaggio di disponibilità è stato inviato."
-    else:
-        invio = timezone.localtime(servizio.invio_sondaggio)
-        poll_line = (
-            f"Il sondaggio di disponibilità sarà inviato il {invio:%d/%m/%Y %H:%M}."
-        )
-    await update.message.reply_text(
-        f"✅ Servizio creato!\n\n"
-        f"📌 {nome}\n"
-        f"{type_line}"
-        f"📅 Inizio: {service_datetime:%d/%m/%Y %H:%M}\n"
-        f"{end_line}"
-        f"{poll_close_line}\n"
-        f"{poll_line}"
-    )
-
-    _clear_servizio_data(context)
-    return ConversationHandler.END
-
-
-def _clear_servizio_data(context: ContextTypes.DEFAULT_TYPE) -> None:
-    for key in (
-        "servizio_nome",
-        "servizio_date",
-        "servizio_type_id",
-        "servizio_datetime",
-        "servizio_end_datetime",
-        "servizio_poll_close_date",
-    ):
-        context.user_data.pop(key, None)
 
 
 async def handle_clock_in_callback(
@@ -1811,14 +1334,10 @@ async def post_init(application: Application) -> None:
     commands = [
         BotCommand("start", "Avvia il bot"),
         BotCommand("help", "Mostra i comandi disponibili"),
-        BotCommand("profilo", "Visualizza il tuo profilo"),
         BotCommand("entrata", "Registra entrata"),
         BotCommand("uscita", "Registra uscita"),
-        BotCommand("ore", "Riepilogo ore del mese"),
-        BotCommand("nuovoservizio", "Crea un nuovo servizio"),
         BotCommand("agenda", "I tuoi prossimi impegni (14 giorni)"),
         BotCommand("calendario", "Collega i tuoi impegni al calendario"),
-        BotCommand("app", "Apri l'app web"),
         BotCommand("login", "Ottieni link di accesso al sito"),
     ]
     await application.bot.set_my_commands(commands)
@@ -2046,57 +1565,13 @@ def create_application() -> Application:
         ],
     )
 
-    # Conversation handler for /nuovoservizio
-    servizio_conv_handler = ConversationHandler(
-        entry_points=[CommandHandler("nuovoservizio", nuovo_servizio)],
-        per_message=False,  # One conversation per user at a time, no need for per-message tracking
-        states={
-            ConversationState.WAITING_SERVIZIO_TYPE.value: [
-                CallbackQueryHandler(handle_servizio_type_callback, pattern=r"^stype:"),
-            ],
-            ConversationState.WAITING_SERVIZIO_NEW_TYPE.value: [
-                MessageHandler(
-                    filters.TEXT & ~filters.COMMAND, handle_servizio_new_type
-                ),
-            ],
-            ConversationState.WAITING_SERVIZIO_NAME.value: [
-                MessageHandler(filters.TEXT & ~filters.COMMAND, handle_servizio_name),
-            ],
-            ConversationState.WAITING_SERVIZIO_DATE.value: [
-                MessageHandler(filters.TEXT & ~filters.COMMAND, handle_servizio_date),
-            ],
-            ConversationState.WAITING_SERVIZIO_TIME.value: [
-                MessageHandler(filters.TEXT & ~filters.COMMAND, handle_servizio_time),
-            ],
-            ConversationState.WAITING_SERVIZIO_END_TIME.value: [
-                MessageHandler(
-                    filters.TEXT & ~filters.COMMAND, handle_servizio_end_time
-                ),
-            ],
-            ConversationState.WAITING_SERVIZIO_POLL_CLOSE_DATE.value: [
-                CommandHandler("salta", _skip_servizio_poll_close_date),
-                MessageHandler(
-                    filters.TEXT & ~filters.COMMAND, handle_servizio_poll_close_date
-                ),
-            ],
-        },
-        fallbacks=[
-            CommandHandler("annulla", cancel),
-            CommandHandler("cancel", cancel),
-        ],
-    )
-
     application.add_handler(start_conv_handler)
-    application.add_handler(servizio_conv_handler)
     application.add_handler(CommandHandler("help", help_command))
-    application.add_handler(CommandHandler("profilo", profile))
     application.add_handler(CommandHandler("entrata", clock_in))
     application.add_handler(CommandHandler("uscita", clock_out))
-    application.add_handler(CommandHandler("ore", hours_summary))
     application.add_handler(CommandHandler("agenda", agenda))
     application.add_handler(CommandHandler("calendario", calendario))
     application.add_handler(CommandHandler("login", login))
-    application.add_handler(CommandHandler("app", open_webapp))
     application.add_handler(PollAnswerHandler(handle_poll_answer))
     application.add_handler(
         CallbackQueryHandler(handle_clock_in_callback, pattern=r"^clock_in:")

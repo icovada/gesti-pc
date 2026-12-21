@@ -68,7 +68,7 @@ src/
   `Servizio.invio_sondaggio`). Due on save → sent by the post_save signal; otherwise the
   bot's `send_scheduled_polls` job sends it later, so a whole year can be loaded in advance.
   End time is required and servizi may not overlap (`Servizio.sovrapposti()`, enforced in
-  `Servizio.clean()` — so admin and web forms — and by the bot); the error links the clashing
+  `Servizio.clean()` — so admin and web forms); the error links the clashing
   servizio's admin page. Old rows without an end occupy the rest of their day
 - `ServizioType` — service category (equipment requirements + checklist templates)
 - `VolontarioServizioMap` — M2M of volunteer ↔ service with poll response (Sì/No)
@@ -111,11 +111,10 @@ Run with:
 uv run src/manage.py runbot     # polling mode
 ```
 
-**Commands:** `/start` (account linking via codice fiscale), `/help`, `/profilo`,
-`/entrata` (clock in — auto-links to active Servizio), `/uscita` (clock out), `/ore`
-(month-to-date hours), `/nuovoservizio` (multi-step create-Servizio conversation; staff users only),
-`/agenda` (next 14 days), `/calendario` (personal iCal link; private chats only), `/login` (one-time web-login token), `/app` (opens the web app
-as a Mini App; private chats only).
+**Commands:** `/start` (account linking via codice fiscale), `/help`,
+`/entrata` (clock in — auto-links to active Servizio), `/uscita` (clock out),
+`/agenda` (next 14 days), `/calendario` (personal iCal link; private chats only), `/login` (one-time web-login token).
+Profile, hours and servizio creation live in the web app (chat menu button "App").
 
 **Callback handlers:** poll answers → `VolontarioServizioMap`; clock-in/clock-out buttons; task-start and checklist-toggle (broadcasts updates to all
 task volunteers).
@@ -193,7 +192,7 @@ requires the `servizio.view_report_ore` permission; Chart.js charts, per-volunte
 - Clock-in/out logic shared with the app lives in `servizio/timbrature.py`. A clock-in made
   outside the bot (app button, notification action) also sends the volunteer a Telegram
   message with the "Registra uscita" button (`tg_bot/notify.py`, background thread).
-- Mini Apps require HTTPS: the `/app` command and the chat menu button are enabled only
+- Mini Apps require HTTPS: the chat menu button is enabled only
   when `SITE_URL` is `https://…`, which also switches session/CSRF cookies to
   `SameSite=None; Secure` and sets `CSRF_TRUSTED_ORIGINS`.
 

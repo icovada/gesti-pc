@@ -56,7 +56,7 @@ def send_availability_poll(servizio: Servizio) -> None:
     """Send the availability poll and store its ids on the servizio.
 
     Runs inside the save that triggered it: a Telegram error propagates, so the
-    caller's transaction (admin, web app, bot) rolls the servizio back instead
+    caller's transaction (admin, web app) rolls the servizio back instead
     of leaving one without a poll.
     """
     if servizio.poll_id:
