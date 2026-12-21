@@ -99,6 +99,7 @@ class Servizio(models.Model):
     class Meta:
         verbose_name = "Servizio"
         verbose_name_plural = "Servizi"
+        ordering = ["data_ora"]
 
     def __str__(self) -> str:
         return f"{self.nome} - {timezone.localtime(self.data_ora):%d/%m/%Y %H:%M}"
@@ -336,7 +337,7 @@ class Timbratura(models.Model):
     class Meta:
         verbose_name = "Registrazione Ore"
         verbose_name_plural = "Registrazioni Ore"
-        ordering = ["-clock_in"]
+        ordering = ["fkservizio__data_ora", "-clock_in"]
         permissions = [
             ("view_report_ore", "Può vedere il report ore dei volontari"),
         ]

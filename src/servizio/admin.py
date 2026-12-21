@@ -1,5 +1,8 @@
 from django.contrib import admin
+from django.db.models import Count
+from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import format_html
 
 from magazzino.models import RequisitoServizioType, volontario_ha_dotazioni_per_servizio
 
@@ -45,11 +48,48 @@ class ServizioAdmin(admin.ModelAdmin):
         "data_ora_fine",
         "send_message",
         "invio_sondaggio_display",
-        "volontari_count",
+        "volontari_link",
+        "timbrature_link",
     ]
     list_filter = ["type", "data_ora", "send_message"]
     search_fields = ["nome"]
     date_hierarchy = "data_ora"
+    readonly_fields = ["volontari_link", "timbrature_link"]
+
+    def get_queryset(self, request):
+        return (
+            super()
+            .get_queryset(request)
+            .annotate(
+                n_volontari=Count("volontarioserviziomap", distinct=True),
+                n_timbrature=Count("timbratura", distinct=True),
+            )
+        )
+
+    @staticmethod
+    def _changelist_link(obj, model, count):
+        if obj._state.adding:  # pylint: disable=protected-access
+            return "—"
+        url = reverse(
+            f"admin:{model._meta.app_label}_{model._meta.model_name}_changelist"  # pylint: disable=protected-access
+        )
+        return format_html(
+            '<a href="{}?fkservizio__pkid__exact={}">{}</a>', url, obj.pk, count
+        )
+
+    @admin.display(description="Volontari", ordering="n_volontari")
+    def volontari_link(self, obj):
+        count = getattr(obj, "n_volontari", None)
+        if count is None:
+            count = obj.volontarioserviziomap_set.count()
+        return self._changelist_link(obj, VolontarioServizioMap, count)
+
+    @admin.display(description="Timbrature", ordering="n_timbrature")
+    def timbrature_link(self, obj):
+        count = getattr(obj, "n_timbrature", None)
+        if count is None:
+            count = obj.timbratura_set.count()
+        return self._changelist_link(obj, Timbratura, count)
 
     @admin.display(description="Sondaggio")
     def invio_sondaggio_display(self, obj):
@@ -58,11 +98,6 @@ class ServizioAdmin(admin.ModelAdmin):
         if not obj.send_message:
             return "—"
         return f"dal {timezone.localtime(obj.invio_sondaggio):%d/%m/%Y %H:%M}"
-
-    def volontari_count(self, obj):
-        return obj.volontari.count()
-
-    volontari_count.short_description = "Volontari"
 
 
 @admin.register(VolontarioServizioMap)
