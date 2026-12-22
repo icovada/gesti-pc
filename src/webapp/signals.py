@@ -5,8 +5,10 @@ from django.db.models.signals import post_save, pre_save
 from django.dispatch import receiver
 
 from servizio.models import Timbratura
+from volontario.signals import volontario_disattivato
 
 from . import push
+from .models import CalendarioToken, PushSubscription
 
 # La notifica "in servizio" deve sopravvivere a un turno lungo.
 TTL_TURNO = 12 * 3600
@@ -44,3 +46,10 @@ def notify_turno(sender, instance: Timbratura, created: bool, **kwargs):
     transaction.on_commit(
         lambda: push.send_push_background(volontario_id, payload, ttl)
     )
+
+
+@receiver(volontario_disattivato)
+def _togli_notifiche_e_calendario(sender, instance, **kwargs):
+    """Niente più notifiche push né feed iCal per chi ha lasciato l'organizzazione."""
+    PushSubscription.objects.filter(volontario=instance).delete()
+    CalendarioToken.objects.filter(volontario=instance).delete()

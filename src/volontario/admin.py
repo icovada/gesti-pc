@@ -163,13 +163,14 @@ class VolontarioAdmin(admin.ModelAdmin):
         "fkorganizzazione",
         "data_di_nascita",
         "luogo_di_nascita",
+        "attivo",
     ]
     readonly_fields = ["data_di_nascita", "luogo_di_nascita"]
     inlines = [CertificazioneVolontarioMapInline, DotazioneInline, BadgeInline]
-    actions = ["genera_badge"]
+    actions = ["genera_badge", "disattiva", "riattiva"]
     autocomplete_fields = ["fkorganizzazione"]
     search_fields = ["nome", "cognome", "codice_fiscale"]
-    list_filter = ["fkorganizzazione"]
+    list_filter = ["attivo", "fkorganizzazione"]
 
     def get_fields(self, request, obj=None):
         fields = [
@@ -179,11 +180,60 @@ class VolontarioAdmin(admin.ModelAdmin):
             "fkorganizzazione",
             "data_di_nascita",
             "luogo_di_nascita",
+            "attivo",
+            "data_uscita",
         ]
         # Only superusers can see/edit user link
         if request.user.is_superuser:
             fields.append("user")
         return fields
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        if change and "attivo" in form.changed_data and not obj.attivo:
+            self._avvisa_dotazioni(request, [obj])
+
+    def _avvisa_dotazioni(self, request, volontari):
+        da_restituire = [
+            str(v)
+            for v in volontari
+            if v.dotazioni.filter(data_restituzione__isnull=True).exists()
+        ]
+        if da_restituire:
+            self.message_user(
+                request,
+                "Hanno ancora dotazioni da restituire: " + "; ".join(da_restituire),
+                messages.WARNING,
+            )
+
+    @admin.action(description="Disattiva (ha lasciato l'organizzazione)")
+    def disattiva(self, request, queryset):
+        # save() su ogni volontario, non update(): serve a far partire la pulizia
+        # (accesso web, gruppo Telegram, servizi futuri, ...).
+        volontari = list(queryset.filter(attivo=True))
+        for volontario in volontari:
+            volontario.attivo = False
+            volontario.save()
+        self.message_user(
+            request,
+            f"Volontari disattivati: {len(volontari)}. Le ore registrate restano "
+            "nei report.",
+            messages.SUCCESS,
+        )
+        self._avvisa_dotazioni(request, volontari)
+
+    @admin.action(description="Riattiva")
+    def riattiva(self, request, queryset):
+        volontari = list(queryset.filter(attivo=False))
+        for volontario in volontari:
+            volontario.attivo = True
+            volontario.save()
+        self.message_user(
+            request,
+            f"Volontari riattivati: {len(volontari)}. Per usare di nuovo il bot "
+            "devono scrivere /start e il proprio codice fiscale.",
+            messages.SUCCESS,
+        )
 
     @admin.action(description="Genera nuovo badge (revoca i precedenti)")
     def genera_badge(self, request, queryset):

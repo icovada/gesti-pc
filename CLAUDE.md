@@ -50,7 +50,14 @@ src/
 ## Models by app
 
 **volontario** (`src/volontario/models.py`)
-- `Volontario` — volunteer; PK is `codice_fiscale`; linked to an org and a Django user
+- `Volontario` — volunteer; PK is `codice_fiscale`; linked to an org and a Django user.
+  `attivo = False` (admin checkbox or "Disattiva" action) = left the organization: `save()`
+  emits `volontario_disattivato` / `volontario_riattivato` (`volontario/signals.py`) and
+  each app cleans up its own data — Django user `is_active=False`, badges revoked,
+  `TelegramUser` unlinked + kicked from the survey group (ban+unban, `notify.py`; the bot
+  must be a group admin), future availabilities / incarichi / open tasks removed, push and
+  iCal deleted. `Timbratura` rows are never touched, so hours stay in reports. `/start` refuses
+  an inactive codice fiscale; reactivating re-enables the user, then the volunteer runs `/start` again
 - `Organizzazione` — organization/group
 - `Certificazione` / `CertificazioneVolontarioMap` — certifications and their M2M mapping
 - `TipoOggetto` / `Oggetto` — generic objects owned by the org

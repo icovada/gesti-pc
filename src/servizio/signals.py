@@ -8,7 +8,15 @@ from django.dispatch import receiver
 from django.utils import timezone
 from telegram import Bot
 
-from .models import ChecklistItem, ChecklistTemplateItem, ScheduledTask, Servizio
+from volontario.signals import volontario_disattivato
+
+from .models import (
+    ChecklistItem,
+    ChecklistTemplateItem,
+    ScheduledTask,
+    Servizio,
+    VolontarioServizioMap,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -239,3 +247,18 @@ def servizio_deleted(sender, instance, **kwargs):
             f"Servizio {instance.pkid} deleted, removing poll message {instance.poll_message_id}"
         )
         delete_poll_message(instance.poll_message_id)
+
+
+@receiver(volontario_disattivato)
+def _togli_volontario_uscito(sender, instance, **kwargs):
+    """Chi lascia l'organizzazione esce da servizi futuri, incarichi e attività aperte.
+
+    Restano disponibilità e attività passate (e ovviamente le timbrature): sono
+    lo storico di ciò che ha fatto.
+    """
+    VolontarioServizioMap.objects.filter(
+        fkvolontario=instance, fkservizio__data_ora__gt=timezone.now()
+    ).delete()
+    instance.incarichi.clear()
+    for task in instance.scheduled_tasks.filter(completed=False):
+        task.volontari.remove(instance)

@@ -178,6 +178,13 @@ async def handle_codice_fiscale(
         )
         return ConversationState.WAITING_CODICE_FISCALE.value
 
+    if not volontario.attivo:
+        await update.message.reply_text(
+            "❌ Questo volontario non risulta più attivo.\n\n"
+            "Se pensi sia un errore, contatta l'amministratore."
+        )
+        return ConversationHandler.END
+
     # Check if volontario is already linked to another telegram account
     existing_link = (
         await TelegramUser.objects.filter(volontario=volontario)

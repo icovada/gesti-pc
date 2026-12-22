@@ -8,6 +8,7 @@ from django.utils import timezone
 from django.utils.html import format_html
 
 from magazzino.models import RequisitoServizioType, volontario_ha_dotazioni_per_servizio
+from volontario.models import Volontario
 
 from .models import (
     ChecklistItem,
@@ -235,12 +236,30 @@ class TimbraturaAdmin(admin.ModelAdmin):
         return f"{hours}h {minutes}m"
 
 
+def solo_volontari_attivi(form, obj):
+    """Nella scelta dei volontari, nasconde chi ha lasciato l'organizzazione.
+
+    Restano quelli già assegnati, così modificare un'attività passata non li toglie.
+    """
+    field = form.base_fields.get("volontari")
+    if field is None:
+        return form
+    filtro = Q(attivo=True)
+    if obj is not None and obj.pk:
+        filtro |= Q(pk__in=obj.volontari.values("pk"))
+    field.queryset = Volontario.objects.filter(filtro)
+    return form
+
+
 @admin.register(Incarico)
 class IncaricoAdmin(admin.ModelAdmin):
     list_display = ["nome", "attivo"]
     list_filter = ["attivo"]
     search_fields = ["nome"]
     filter_horizontal = ["volontari", "gruppi"]
+
+    def get_form(self, request, obj=None, **kwargs):
+        return solo_volontari_attivi(super().get_form(request, obj, **kwargs), obj)
 
 
 class ChecklistItemInline(admin.TabularInline):
@@ -259,6 +278,9 @@ class ScheduledTaskAdmin(admin.ModelAdmin):
     date_hierarchy = "deadline"
     inlines = [ChecklistItemInline]
     readonly_fields = ["completed", "completed_at", "notification_sent"]
+
+    def get_form(self, request, obj=None, **kwargs):
+        return solo_volontari_attivi(super().get_form(request, obj, **kwargs), obj)
 
     def volontari_count(self, obj):
         return obj.volontari.count()

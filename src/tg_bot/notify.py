@@ -126,3 +126,37 @@ def invia_messaggi_servizio_terminato_background(entry_pks) -> None:
             close_old_connections()
 
     threading.Thread(target=run, daemon=True).start()
+
+
+async def _espelli(chat_id, user_id: int) -> None:
+    async with Bot(token=settings.TELEGRAM_BOT_TOKEN) as bot:
+        # "Kick": ban e subito unban, così esce dal gruppo ma potrà rientrare
+        # con un nuovo invito se torna attivo. Il bot deve essere amministratore
+        # del gruppo con il permesso di bannare.
+        await bot.ban_chat_member(chat_id=chat_id, user_id=user_id)
+        await bot.unban_chat_member(
+            chat_id=chat_id, user_id=user_id, only_if_banned=True
+        )
+
+
+def espelli_dal_gruppo(telegram_ids) -> None:
+    """Toglie dal gruppo dei sondaggi gli utenti Telegram indicati."""
+    chat_id = settings.TELEGRAM_SURVEY_CHAT_ID
+    if not chat_id:
+        return
+    for telegram_id in telegram_ids:
+        try:
+            asyncio.run(_espelli(chat_id, telegram_id))
+            logger.info("Removed user %s from group %s", telegram_id, chat_id)
+        except Exception:
+            logger.exception(
+                "Failed to remove user %s from group %s", telegram_id, chat_id
+            )
+
+
+def espelli_dal_gruppo_background(telegram_ids) -> None:
+    if not settings.TELEGRAM_BOT_TOKEN or not telegram_ids:
+        return
+    threading.Thread(
+        target=espelli_dal_gruppo, args=(list(telegram_ids),), daemon=True
+    ).start()

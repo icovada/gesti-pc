@@ -83,6 +83,20 @@ class Volontario(models.Model):
         blank=True,
         related_name="volontario",
     )
+    attivo = models.BooleanField(
+        default=True,
+        help_text=(
+            "Togli la spunta quando il volontario lascia l'organizzazione: perde "
+            "l'accesso al bot e al sito, viene tolto dal gruppo Telegram e dai "
+            "servizi futuri. Le ore registrate restano nei report."
+        ),
+    )
+    data_uscita = models.DateField(
+        "data di uscita",
+        null=True,
+        blank=True,
+        help_text="Compilata in automatico alla disattivazione, se vuota.",
+    )
 
     class Meta:
         verbose_name = "Volontario"
@@ -96,6 +110,36 @@ class Volontario(models.Model):
 
     def __str__(self) -> str:
         return f"{self.nome} {self.cognome} - {self.fkorganizzazione if self.fkorganizzazione else ''}"
+
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        instance = super().from_db(db, field_names, values)
+        # Valore in database, per riconoscere in save() il cambio di stato.
+        instance._attivo_db = instance.__dict__.get("attivo")
+        return instance
+
+    def save(self, *args, **kwargs):
+        from .signals import volontario_disattivato, volontario_riattivato
+
+        update_fields = kwargs.get("update_fields")
+        tocca_attivo = update_fields is None or "attivo" in update_fields
+        precedente = getattr(self, "_attivo_db", None)
+        cambiato = tocca_attivo and precedente is not None and precedente != self.attivo
+        if cambiato or (self._state.adding and not self.attivo):
+            if self.attivo:
+                self.data_uscita = None
+            elif self.data_uscita is None:
+                self.data_uscita = timezone.localdate()
+            if update_fields is not None:
+                kwargs["update_fields"] = {*update_fields, "data_uscita"}
+
+        super().save(*args, **kwargs)
+
+        if tocca_attivo:
+            self._attivo_db = self.attivo
+        if cambiato:
+            segnale = volontario_riattivato if self.attivo else volontario_disattivato
+            segnale.send(sender=type(self), instance=self)
 
     @admin.display(description="Data di nascita")
     def data_di_nascita(self):
