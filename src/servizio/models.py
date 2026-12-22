@@ -99,7 +99,7 @@ class Servizio(models.Model):
     class Meta:
         verbose_name = "Servizio"
         verbose_name_plural = "Servizi"
-        ordering = ["data_ora"]
+        ordering = ["-data_ora"]
 
     def __str__(self) -> str:
         return f"{self.nome} - {timezone.localtime(self.data_ora):%d/%m/%Y %H:%M}"
