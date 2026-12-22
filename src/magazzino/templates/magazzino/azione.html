@@ -1,0 +1,29 @@
+{% extends base_template %}
+{% load static %}
+{% block title %}{{ titolo }} — Magazzino{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'magazzino/magazzino.css' %}">{% endblock %}
+{% block body_attrs %}{% url 'magazzino:indice' as indice %} data-back="{{ indietro|default:indice }}"{% endblock %}
+{% block content %}
+<div class="narrow">
+<h1>{{ titolo }}</h1>
+{% if giacenza %}<p class="lead">{{ giacenza.descrizione }} · {{ giacenza.dove }}</p>{% endif %}
+<form method="post" class="card form" novalidate>
+    {% csrf_token %}
+    {% if form.non_field_errors %}
+    <div class="flash error" role="alert">{% for e in form.non_field_errors %}{{ e }} {% endfor %}</div>
+    {% endif %}
+    {% for field in form.hidden_fields %}{{ field }}{% endfor %}
+    {% for field in form.visible_fields %}
+        {% if field.field.widget.input_type == "checkbox" %}
+        <div class="field"><label class="check">{{ field }} {{ field.label }}</label></div>
+        {% else %}
+        {% include "webapp/_field.html" %}
+        {% endif %}
+    {% endfor %}
+    <div class="row">
+        <button class="btn" type="submit">{{ pulsante }}</button>
+        {% url 'magazzino:indice' as indice %}<a class="btn link" href="{{ indietro|default:indice }}" data-annulla>Annulla</a>
+    </div>
+</form>
+</div>
+{% endblock %}

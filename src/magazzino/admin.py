@@ -1,6 +1,21 @@
 from django.contrib import admin
+from django.db.models import Count, Sum
+from django.shortcuts import redirect
+from django.urls import reverse
+from django.utils.html import format_html
 
-from .models import Dotazione, RequisitoServizioType, TipoDotazione
+from .models import (
+    Articolo,
+    Categoria,
+    Dotazione,
+    Giacenza,
+    Locale,
+    Mobile,
+    Movimento,
+    RequisitoServizioType,
+    TipoDotazione,
+    Vano,
+)
 
 
 class ServizioRichiedenteDotazioneInline(admin.TabularInline):
@@ -66,3 +81,180 @@ class DotazioneAdmin(admin.ModelAdmin):
 @admin.register(RequisitoServizioType)
 class RequisitoServizioTypeAdmin(admin.ModelAdmin):
     exclude = ["pkid"]
+
+
+# --- Magazzino ---------------------------------------------------------------
+
+
+class MobileInline(admin.TabularInline):
+    model = Mobile
+    extra = 0
+    fields = [
+        "nome",
+        "tipo",
+        "x",
+        "y",
+        "rotazione",
+        "larghezza",
+        "profondita",
+        "altezza",
+        "righe",
+        "colonne",
+    ]
+    show_change_link = True
+
+
+@admin.register(Locale)
+class LocaleAdmin(admin.ModelAdmin):
+    exclude = ["pkid"]
+    list_display = ["nome", "larghezza", "profondita", "altezza", "n_mobili", "vista"]
+    search_fields = ["nome"]
+    inlines = [MobileInline]
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).annotate(n_mobili_tot=Count("mobili"))
+
+    @admin.display(description="Mobili", ordering="n_mobili_tot")
+    def n_mobili(self, obj):
+        return obj.n_mobili_tot
+
+    @admin.display(description="Vista 3D")
+    def vista(self, obj):
+        return format_html('<a href="{}">Apri</a>', obj.get_absolute_url())
+
+
+class VanoInline(admin.TabularInline):
+    model = Vano
+    extra = 0
+    fields = ["posizione", "token", "contenuto"]
+    readonly_fields = fields
+    can_delete = False
+
+    def has_add_permission(self, request, obj=None):
+        return False  # i vani seguono righe e colonne del mobile
+
+    @admin.display(description="Contenuto")
+    def contenuto(self, obj):
+        return ", ".join(g.descrizione for g in obj.giacenze.select_related("articolo"))
+
+
+@admin.register(Mobile)
+class MobileAdmin(admin.ModelAdmin):
+    exclude = ["pkid"]
+    list_display = ["nome", "locale", "tipo", "righe", "colonne"]
+    list_filter = ["locale", "tipo"]
+    search_fields = ["nome", "locale__nome"]
+    inlines = [VanoInline]
+    actions = ["stampa_etichette"]
+
+    @admin.action(description="Stampa le etichette QR dei vani")
+    def stampa_etichette(self, request, queryset):
+        ids = ",".join(str(pk) for pk in queryset.values_list("pk", flat=True))
+        return redirect(f"{reverse('magazzino:etichette')}?mobili={ids}")
+
+
+@admin.register(Categoria)
+class CategoriaAdmin(admin.ModelAdmin):
+    exclude = ["pkid"]
+    search_fields = ["nome"]
+
+
+class GiacenzaInline(admin.TabularInline):
+    model = Giacenza
+    extra = 0
+    fields = ["vano", "quantita", "taglia", "matricola", "scadenza", "note"]
+    autocomplete_fields = ["vano"]
+
+
+@admin.register(Articolo)
+class ArticoloAdmin(admin.ModelAdmin):
+    exclude = ["pkid"]
+    list_display = [
+        "nome",
+        "categoria",
+        "totale",
+        "unita",
+        "scorta_minima",
+        "tipo_dotazione",
+    ]
+    list_filter = ["categoria", ("tipo_dotazione", admin.EmptyFieldListFilter)]
+    search_fields = ["nome", "descrizione", "categoria__nome"]
+    autocomplete_fields = ["categoria", "tipo_dotazione"]
+    inlines = [GiacenzaInline]
+
+    def get_queryset(self, request):
+        return (
+            super()
+            .get_queryset(request)
+            .select_related("categoria", "tipo_dotazione")
+            .annotate(quantita_tot=Sum("giacenze__quantita"))
+        )
+
+    @admin.display(description="Quantità", ordering="quantita_tot")
+    def totale(self, obj):
+        return obj.quantita_tot or 0
+
+
+@admin.register(Vano)
+class VanoAdmin(admin.ModelAdmin):
+    # Serve all'autocompletamento delle giacenze; i vani si gestiscono dal mobile.
+    list_display = ["__str__", "token"]
+    search_fields = ["token", "mobile__nome", "mobile__locale__nome"]
+    list_select_related = ["mobile__locale"]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_module_permission(self, request):
+        return False
+
+
+@admin.register(Giacenza)
+class GiacenzaAdmin(admin.ModelAdmin):
+    exclude = ["pkid"]
+    list_display = ["articolo", "quantita", "taglia", "matricola", "scadenza", "dove"]
+    list_filter = ["articolo__categoria", "vano__mobile__locale"]
+    search_fields = ["articolo__nome", "matricola"]
+    autocomplete_fields = ["articolo", "vano"]
+    list_select_related = ["articolo", "vano__mobile__locale"]
+    date_hierarchy = "scadenza"
+
+
+@admin.register(Movimento)
+class MovimentoAdmin(admin.ModelAdmin):
+    list_display = [
+        "created_at",
+        "tipo",
+        "articolo",
+        "taglia",
+        "quantita",
+        "da_vano",
+        "a_vano",
+        "volontario",
+        "utente",
+    ]
+    list_filter = ["tipo", "articolo__categoria"]
+    search_fields = [
+        "articolo__nome",
+        "volontario__nome",
+        "volontario__cognome",
+        "note",
+    ]
+    list_select_related = [
+        "articolo",
+        "volontario",
+        "utente",
+        "da_vano__mobile__locale",
+        "a_vano__mobile__locale",
+    ]
+    date_hierarchy = "created_at"
+
+    # Il registro non si modifica: le correzioni sono nuove rettifiche.
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

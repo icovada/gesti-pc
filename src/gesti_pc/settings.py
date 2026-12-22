@@ -202,6 +202,11 @@ ALLERTALOM_MIN_LEVEL = int(os.getenv("ALLERTALOM_MIN_LEVEL", "1"))
 _allerta_thread = os.getenv("ALLERTALOM_THREAD_ID")
 ALLERTALOM_THREAD_ID = int(_allerta_thread) if _allerta_thread else None
 
+# Magazzino: giorni di preavviso per il materiale in scadenza.
+MAGAZZINO_PREAVVISO_SCADENZA_GIORNI = int(
+    os.getenv("MAGAZZINO_PREAVVISO_SCADENZA_GIORNI", "30")
+)
+
 # La web app gira anche come Telegram Mini App: su Telegram Web è caricata in un
 # iframe di un altro sito, quindi i cookie di sessione/CSRF devono essere
 # SameSite=None (richiede HTTPS, già obbligatorio per le Mini App).

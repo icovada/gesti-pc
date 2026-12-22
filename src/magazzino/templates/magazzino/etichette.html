@@ -1,0 +1,27 @@
+{% load static %}<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <title>Etichette — {% for m in mobili %}{{ m.nome }}{% if not forloop.last %}, {% endif %}{% endfor %}</title>
+    <link rel="stylesheet" href="{% static 'magazzino/etichette.css' %}">
+</head>
+<body>
+    <div class="istruzioni">
+        <p>{{ etichette|length }} etichette. Stampa su fogli adesivi A4 (formato 70 × 37 mm, 3 × 8) o su carta normale e ritaglia.</p>
+        <button type="button" onclick="window.print()">Stampa</button>
+    </div>
+    <div class="foglio">
+        {% for e in etichette %}
+        <div class="etichetta">
+            <div class="qr">{{ e.svg }}</div>
+            <div class="testo">
+                <div class="mobile">{{ e.vano.mobile.nome }}</div>
+                <div class="pos">{{ e.vano.posizione }}</div>
+                <div class="locale">{{ e.vano.mobile.locale.nome }}</div>
+                <div class="token">{{ e.vano.token }}</div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</body>
+</html>

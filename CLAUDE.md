@@ -42,7 +42,7 @@ src/
 │   ├── notify.py      # Telegram messages sent from the web process
 │   ├── views.py       # Web login flow
 │   └── management/commands/runbot.py
-├── magazzino/         # Equipment/gear (dotazioni) management
+├── magazzino/         # Warehouse (3D rooms, stock, movements) + personal gear (dotazioni)
 ├── webapp/            # Web app at /app/ — browser + Telegram Mini App (reports)
 └── campo/             # Placeholder app (no models yet)
 ```
@@ -60,7 +60,6 @@ src/
   an inactive codice fiscale; reactivating re-enables the user, then the volunteer runs `/start` again
 - `Organizzazione` — organization/group
 - `Certificazione` / `CertificazioneVolontarioMap` — certifications and their M2M mapping
-- `TipoOggetto` / `Oggetto` — generic objects owned by the org
 - `TipoVeicolo` / `Veicolo` — vehicles (PK = targa/plate)
 - `Badge` — a volunteer's ID badge; its 10-char Crockford-base32 `token` is the public QR URL
   `/QR/<token>` (uppercase so the QR uses alphanumeric mode → version 2, 25×25). Generated via
@@ -102,6 +101,22 @@ src/
 - `TipoDotazione` — equipment type
 - `Dotazione` — equipment assigned to a volunteer (size, issue/return dates, active flag)
 - `RequisitoServizioType` — equipment required per service type (drives reminders)
+- `Locale` — a warehouse room (metres; origin in a corner, x = larghezza, y = profondità)
+- `Mobile` — furniture block in a room (scaffale/armadio/cassettiera/area): centre `x`,`y`,
+  `rotazione` 0/90/180/270 (0 = front faces +y, 90 = +x), size, `righe` × `colonne`.
+  `clean()` keeps it inside the walls and off other mobili; `save()` syncs its `Vano` grid
+  (shrinking is refused while a removed cell holds stock)
+- `Vano` — one cell (riga 1 = bottom, colonna 1 = left seen from the front); 8-char Crockford
+  `token` (`gesti_pc/tokens.py`, shared with `Badge`) printed as a QR label → `/M/<TOKEN>`
+- `Categoria`, `Articolo` — catalogue entry (unità, optional `scorta_minima`; `tipo_dotazione`
+  set = personal gear that can be handed to a volunteer)
+- `Giacenza` — a quantity of an articolo in a vano (no vano = "da collocare"); taglia,
+  matricola (serial ⇒ qty 1), scadenza. Old `volontario.Oggetto` rows were migrated here
+- `Movimento` — append-only log (carico, prelievo, reso, spostamento, rettifica, consegna,
+  restituzione). **Always change stock via `magazzino/operazioni.py`** (atomic, writes the
+  log; consegna creates a `Dotazione`, ritiro closes it and can put it back in stock).
+  Permissions: `magazzino.movimenta` (stock ops), `magazzino.gestisci_layout` (rooms/furniture);
+  viewing needs only login
 
 Side effects (e.g. sending/updating polls when a `Servizio` is created or changed) are
 wired through Django **signals** — see `src/servizio/signals.py`.
@@ -120,7 +135,8 @@ uv run src/manage.py runbot     # polling mode
 
 **Commands:** `/start` (account linking via codice fiscale), `/help`,
 `/entrata` (clock in — auto-links to active Servizio), `/uscita` (clock out),
-`/agenda` (next 14 days), `/calendario` (personal iCal link; private chats only), `/login` (one-time web-login token).
+`/agenda` (next 14 days), `/calendario` (personal iCal link; private chats only), `/login` (one-time web-login token),
+`/dove <testo>` (warehouse search, buttons open the vano page — Mini App in private chats; texts in `magazzino/avvisi.py`).
 Profile, hours and servizio creation live in the web app (chat menu button "App").
 
 **Callback handlers:** poll answers → `VolontarioServizioMap`; clock-in/clock-out buttons; task-start and checklist-toggle (broadcasts updates to all
@@ -130,6 +146,9 @@ task volunteers).
 minute, `Servizio.sondaggi_da_inviare()`), service reminders (~30 min before, with clock-in button),
 close expired polls, scheduled-task reminders (48h before), clock-out reminders (at end
 time), equipment reminders (day before, 8 PM), weekly summary (Monday 9 AM Rome),
+warehouse alerts (`send_magazzino_alerts`, 8 AM Rome: expiring/expired giacenze and articoli
+under `scorta_minima`, private message to linked users with `magazzino.movimenta`; de-duplicated
+via `Giacenza.avviso_scadenza*` and `Articolo.avviso_scorta_at`),
 AllertaLOM weather-alert checks (per-category polling; see `src/tg_bot/allertalom.py`).
 
 **AllertaLOM weather alerts** (`src/tg_bot/allertalom.py`): the `check_allerte` job polls the
@@ -150,7 +169,7 @@ last-notified levels are stored in `AllertaMeteoStato` to avoid duplicate messag
 - One-time token link from `/login` in the bot (`/auth/login/<token>/`).
 - Inside the Telegram Mini App, `initData` login (see below).
 All land on the web app (or the `?next=` page given to `/login/`).
-Routes: `/`, `/QR/<token>` (public badge page, also `/qr/`), `/admin/`, `/app/`, `/login/`, `/auth/telegram/callback/`, `/auth/login/<token>/`.
+Routes: `/`, `/QR/<token>` (public badge page, also `/qr/`), `/M/<token>` (vano QR label → vano page, also `/m/`), `/admin/`, `/app/`, `/login/`, `/auth/telegram/callback/`, `/auth/login/<token>/`.
 
 ## Web app (`src/webapp/`)
 
@@ -196,6 +215,18 @@ requires the `servizio.view_report_ore` permission; Chart.js charts, per-volunte
   credential. Contains servizi answered Sì, servizi with an open poll and no answer
   (`TENTATIVE`, ❓), and assigned `ScheduledTask` deadlines; last 90 days onward. Link shown
   in the profile's `servizi` section (regenerate via `/app/calendario/rigenera/`).
+- **Magazzino** (`src/magazzino/`, mounted at `/app/magazzino/`): index with search, expiring,
+  under-minimum and "da collocare" lists; `locale/<pk>/` is the **3D view**
+  (`static/magazzino/magazzino3d.js`, Three.js 0.170 ES modules from jsDelivr via import map,
+  no build step; scene data from `locale/<pk>/dati.json`). Tapping a cell opens
+  `vano/<token>/` in a side panel / bottom sheet: pages requested with the `X-Frammento` header
+  render with `magazzino/_frammento.html` instead of the full base (`_render()` in `views.py`),
+  and the panel intercepts links and form posts, so every action is a normal server-rendered
+  Django form (`forms.py`) that also works standalone (QR scan, no WebGL). Selects marked
+  `data-scegli-vano` get a "Scegli nel 3D" button. Users with `gestisci_layout` get an editor:
+  add / drag (10 cm snap) / rotate / resize / delete mobili via JSON endpoints that re-run
+  `Mobile.clean()`. `etichette/?mobili=<pk,…>` is the A4 QR label sheet (also an admin action).
+  Deep links: `locale/<pk>/#vano=<TOKEN>`, `?cerca=<testo>`.
 - Clock-in/out logic shared with the app lives in `servizio/timbrature.py`. A clock-in made
   outside the bot (app button, notification action) also sends the volunteer a Telegram
   message with the "Registra uscita" button (`tg_bot/notify.py`, background thread).
@@ -220,6 +251,7 @@ requires the `servizio.view_report_ore` permission; Chart.js charts, per-volunte
 | `ALLERTALOM_HORIZON_HOURS` | Look-ahead window for an "active" alert (default `24`) |
 | `ALLERTALOM_MIN_LEVEL` | Minimum level that triggers a notification (default `1`=giallo) |
 | `ALLERTALOM_THREAD_ID` | Forum topic ID for weather alerts; empty (default) posts to the main "General" topic |
+| `MAGAZZINO_PREAVVISO_SCADENZA_GIORNI` | Days before a giacenza's `scadenza` that it counts as expiring (default `30`) |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | Web Push keys, from `manage.py genvapid`; empty disables push. Never rotate (existing devices stop receiving) |
 | `VAPID_SUBJECT` | Contact for push services (`mailto:` or `https:`) |
 | `DEBUG` | `"True"` to enable Django debug |

@@ -12,9 +12,7 @@ from .models import (
     Badge,
     Certificazione,
     CertificazioneVolontarioMap,
-    Oggetto,
     Organizzazione,
-    TipoOggetto,
     TipoVeicolo,
     Veicolo,
     Volontario,
@@ -38,18 +36,6 @@ class VeicoloInline(admin.TabularInline):
     model = Veicolo
     extra = 1
     autocomplete_fields = ["tipo"]
-
-
-@admin.register(TipoOggetto)
-class TipoOggettoAdmin(admin.ModelAdmin):
-    exclude = ["pkid"]
-    search_fields = ["tipo"]
-
-
-@admin.register(Oggetto)
-class OggettoAdmin(admin.ModelAdmin):
-    exclude = ["pkid"]
-    search_fields = ["descrizione", "tipo"]
 
 
 class CertificazioneVolontarioMapInline(admin.TabularInline):

@@ -1,0 +1,7 @@
+{# Contenuto di una pagina del magazzino caricato nel pannello della vista 3D. #}
+<div data-titolo="{% block title %}{% endblock %}">
+{% for message in messages %}
+<div class="flash {{ message.tags }}" role="status">{{ message }}</div>
+{% endfor %}
+{% block content %}{% endblock %}
+</div>

@@ -1,0 +1,78 @@
+{% extends "webapp/base.html" %}
+{% load static %}
+{% block title %}{{ locale.nome }} — Magazzino{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'magazzino/magazzino.css' %}">
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+{% endblock %}
+{% block body_attrs %} class="pagina-3d" data-back="{% url 'magazzino:indice' %}"{% endblock %}
+{% block content %}
+<div class="m3d" id="m3d"
+     data-dati="{% url 'magazzino:locale_dati' locale.pk %}"
+     data-nuovo-mobile="{% url 'magazzino:mobile_nuovo' locale.pk %}"
+     data-etichette="{% url 'magazzino:etichette' %}"
+     data-csrf="{{ csrf_token }}">
+    <div class="m3d-scena" data-scena>
+        <div class="m3d-barra">
+            <div class="m3d-cerca">
+                <input type="search" data-cerca placeholder="Cerca in {{ locale.nome }}…" aria-label="Cerca nel locale" autocomplete="off">
+                <div class="m3d-risultati" data-risultati hidden></div>
+            </div>
+            <div class="m3d-strumenti">
+                <button class="btn secondary" type="button" data-vista title="Rimetti la vista d'insieme" aria-label="Vista d'insieme">⌂</button>
+                {% if perms.magazzino.gestisci_layout %}
+                <button class="btn secondary" type="button" data-modifica aria-pressed="false">Modifica layout</button>
+                {% endif %}
+            </div>
+        </div>
+        <div class="m3d-edit-barra" data-edit-barra hidden>
+            <button class="btn" type="button" data-aggiungi>+ Mobile</button>
+            <a class="btn secondary" href="{% url 'magazzino:locale_modifica' locale.pk %}">Misure del locale</a>
+            <span class="muted">Trascina i mobili per spostarli, tocca per modificarli.</span>
+        </div>
+        <div class="m3d-scegli" data-banner-scegli hidden>
+            <span>Tocca il vano di destinazione</span>
+            <button class="btn secondary" type="button" data-annulla-scegli>Annulla</button>
+        </div>
+        <div class="m3d-avviso" data-avviso hidden role="alert"></div>
+        <ul class="m3d-legenda" aria-label="Legenda">
+            <li><span class="sw stato-pieno"></span>Pieno</li>
+            <li><span class="sw stato-scadenza"></span>In scadenza</li>
+            <li><span class="sw stato-scaduto"></span>Scaduto</li>
+            <li><span class="sw stato-scorta"></span>Sotto scorta</li>
+        </ul>
+        <div class="m3d-caricamento" data-caricamento>Caricamento del magazzino…</div>
+    </div>
+    <aside class="m3d-pannello" data-pannello hidden aria-live="polite">
+        <div class="m3d-pannello-testa">
+            <span class="m3d-maniglia" aria-hidden="true"></span>
+            <button class="btn link" type="button" data-chiudi aria-label="Chiudi">✕</button>
+        </div>
+        <div class="m3d-pannello-corpo" data-corpo></div>
+    </aside>
+</div>
+
+<details class="card m3d-elenco" {% if not mobili %}open{% endif %}>
+    <summary><h2>{{ locale.nome }}: elenco dei vani</h2></summary>
+    {% for m in mobili %}
+    <h3>{{ m.nome }} <span class="muted">{{ m.get_tipo_display }}</span></h3>
+    <div class="griglia-vani" style="--colonne: {{ m.colonne }}">
+        {% for v in m.vani.all %}
+        <a href="{{ v.get_absolute_url }}" class="{% if v.n %}pieno{% endif %}">{{ v.posizione }}{% if v.n %} <small>({{ v.n }})</small>{% endif %}</a>
+        {% endfor %}
+    </div>
+    {% empty %}
+    <p class="empty">Nessun mobile.{% if perms.magazzino.gestisci_layout %} Premi «Modifica layout» e poi «+ Mobile».{% endif %}</p>
+    {% endfor %}
+</details>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{% static 'magazzino/magazzino3d.js' %}"></script>
+{% endblock %}

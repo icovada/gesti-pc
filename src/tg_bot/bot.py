@@ -6,6 +6,7 @@ from enum import Enum, auto
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
+from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db.models import Q
@@ -31,6 +32,7 @@ from telegram.ext import (
     filters,
 )
 
+from magazzino import avvisi as magazzino_avvisi
 from servizio.models import (
     CHIUSURA_SONDAGGIO_PRIMA,
     ChecklistItem,
@@ -250,6 +252,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
                 "/uscita - Registra uscita\n"
                 "/agenda - I tuoi prossimi impegni (14 giorni)\n"
                 "/calendario - Collega i tuoi impegni al calendario\n"
+                "/dove <cosa> - Dove si trova il materiale in magazzino\n"
                 "/login - Ottieni link di accesso al sito\n"
                 "/help - Mostra questo messaggio"
             )
@@ -445,6 +448,61 @@ async def calendario(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
             [[InlineKeyboardButton("Aggiungi a Google Calendar", url=google)]]
         ),
     )
+
+
+async def dove(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Cerca il materiale in magazzino: /dove tenda."""
+    volontario = await get_linked_volontario(update)
+    if not volontario:
+        return
+    testo = " ".join(context.args or []).strip()
+    if not testo:
+        await update.message.reply_text(
+            "📦 Scrivi cosa cerchi, ad esempio:\n/dove tenda\n/dove estintore"
+        )
+        return
+
+    righe, totale = await sync_to_async(magazzino_avvisi.cerca)(testo)
+    vani = magazzino_avvisi.vani_distinti(righe)[:5]
+    # I pulsanti Mini App funzionano solo in chat privata e con HTTPS.
+    mini_app = update.effective_chat.type == "private" and get_webapp_url() is not None
+    pulsanti = []
+    for vano in vani:
+        url = magazzino_avvisi.url_completo(vano.get_absolute_url())
+        etichetta = f"📍 {vano.etichetta}"
+        if mini_app:
+            pulsanti.append(
+                [InlineKeyboardButton(etichetta, web_app=WebAppInfo(url=url))]
+            )
+        else:
+            pulsanti.append([InlineKeyboardButton(etichetta, url=url)])
+    await update.message.reply_text(
+        magazzino_avvisi.testo_dove(testo, righe, totale),
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(pulsanti) if pulsanti else None,
+        link_preview_options=LinkPreviewOptions(is_disabled=True),
+    )
+
+
+async def send_magazzino_alerts(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Avvisa in privato chi gestisce il magazzino di scadenze e scorte basse."""
+    avvisi = await sync_to_async(magazzino_avvisi.prepara_avvisi)()
+    if not avvisi.testo:
+        return
+    inviati = 0
+    for telegram_id in avvisi.destinatari:
+        try:
+            await context.bot.send_message(
+                chat_id=telegram_id, text=avvisi.testo, parse_mode="HTML"
+            )
+            inviati += 1
+        except Exception as e:
+            logger.error(f"Avviso magazzino a {telegram_id} non inviato: {e}")
+    # Se non l'ha ricevuto nessuno si riprova domani.
+    if inviati:
+        await sync_to_async(magazzino_avvisi.segna_inviati)(avvisi)
+    else:
+        logger.warning("Avvisi di magazzino senza destinatari raggiungibili")
 
 
 async def handle_clock_in_callback(
@@ -1346,6 +1404,7 @@ async def post_init(application: Application) -> None:
         BotCommand("uscita", "Registra uscita"),
         BotCommand("agenda", "I tuoi prossimi impegni (14 giorni)"),
         BotCommand("calendario", "Collega i tuoi impegni al calendario"),
+        BotCommand("dove", "Dove si trova il materiale in magazzino"),
         BotCommand("login", "Ottieni link di accesso al sito"),
     ]
     await application.bot.set_my_commands(commands)
@@ -1539,6 +1598,10 @@ def create_application() -> Application:
     job_queue.run_repeating(send_clock_out_reminders, interval=60, first=30)
     job_queue.run_daily(send_equipment_reminders, time=dt_time(20, 0, 0))
     job_queue.run_daily(
+        send_magazzino_alerts,
+        time=dt_time(8, 0, 0, tzinfo=ZoneInfo("Europe/Rome")),
+    )
+    job_queue.run_daily(
         send_weekly_summary,
         time=dt_time(9, 0, 0, tzinfo=ZoneInfo("Europe/Rome")),
         days=(1,),
@@ -1579,6 +1642,7 @@ def create_application() -> Application:
     application.add_handler(CommandHandler("uscita", clock_out))
     application.add_handler(CommandHandler("agenda", agenda))
     application.add_handler(CommandHandler("calendario", calendario))
+    application.add_handler(CommandHandler("dove", dove))
     application.add_handler(CommandHandler("login", login))
     application.add_handler(PollAnswerHandler(handle_poll_answer))
     application.add_handler(

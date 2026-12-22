@@ -18,6 +18,7 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import include, path
 
+from magazzino.views import vano_qr
 from tg_bot.views import telegram_callback, telegram_login, token_login
 from volontario.views import badge_pubblico
 from webapp.views import landing
@@ -25,6 +26,7 @@ from webapp.views import landing
 urlpatterns = [
     path("", landing, name="landing"),
     path("admin/", admin.site.urls),
+    path("app/magazzino/", include("magazzino.urls")),
     path("app/", include("webapp.urls")),
     path("auth/login/<str:token>/", token_login, name="token_login"),
     path("login/", telegram_login, name="login"),
@@ -32,4 +34,7 @@ urlpatterns = [
     # Badge (QR code): URL maiuscolo nel QR, minuscolo se digitato a mano.
     path("QR/<str:token>", badge_pubblico, name="badge_pubblico"),
     path("qr/<str:token>", badge_pubblico),
+    # Etichette dei vani del magazzino (stesso schema: maiuscolo nel QR).
+    path("M/<str:token>", vano_qr, name="vano_qr"),
+    path("m/<str:token>", vano_qr),
 ]

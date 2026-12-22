@@ -1,0 +1,53 @@
+{% extends base_template %}
+{% load static %}
+{% block title %}Movimenti — Magazzino{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'magazzino/magazzino.css' %}">{% endblock %}
+{% block body_attrs %} data-back="{% url 'magazzino:indice' %}"{% endblock %}
+{% block content %}
+<h1>Movimenti di magazzino</h1>
+<form class="filters" method="get">
+    <input type="search" name="q" value="{{ q }}" placeholder="Articolo, volontario, note…" aria-label="Cerca">
+    <select name="tipo" aria-label="Tipo">
+        <option value="">Tutti i tipi</option>
+        {% for valore, nome in tipi %}<option value="{{ valore }}"{% if valore == tipo %} selected{% endif %}>{{ nome }}</option>{% endfor %}
+    </select>
+    <span class="range">
+        <label>dal <input type="date" name="dal" value="{{ request.GET.dal }}"></label>
+        <label>al <input type="date" name="al" value="{{ request.GET.al }}"></label>
+    </span>
+    <button class="btn" type="submit">Filtra</button>
+</form>
+<section class="card">
+    {% if pagina.object_list %}
+    <div class="table-wrap">
+    <table>
+        <thead><tr><th>Quando</th><th>Tipo</th><th>Articolo</th><th class="num">Qtà</th><th>Da</th><th>A</th><th>Volontario</th><th>Registrato da</th><th>Note</th></tr></thead>
+        <tbody>
+        {% for m in pagina %}
+        <tr>
+            <td>{{ m.created_at|date:"d/m/Y H:i" }}</td>
+            <td>{{ m.get_tipo_display }}</td>
+            <td>{{ m.articolo }}{% if m.taglia %} tg. {{ m.taglia }}{% endif %}{% if m.matricola %} #{{ m.matricola }}{% endif %}</td>
+            <td class="num">{{ m.quantita }}</td>
+            <td>{% if m.da_vano %}<a href="{{ m.da_vano.get_absolute_url }}">{{ m.da_vano.etichetta }}</a>{% endif %}</td>
+            <td>{% if m.a_vano %}<a href="{{ m.a_vano.get_absolute_url }}">{{ m.a_vano.etichetta }}</a>{% endif %}</td>
+            <td>{% if m.volontario %}{{ m.volontario.nome }} {{ m.volontario.cognome }}{% endif %}</td>
+            <td>{{ m.utente|default:"" }}</td>
+            <td>{{ m.note }}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% if pagina.has_other_pages %}
+    <div class="row paginazione">
+        {% if pagina.has_previous %}<a class="btn secondary" href="?{% for k, v in request.GET.items %}{% if k != 'pagina' %}{{ k }}={{ v|urlencode }}&{% endif %}{% endfor %}pagina={{ pagina.previous_page_number }}">‹ Più recenti</a>{% endif %}
+        <span class="muted">Pagina {{ pagina.number }} di {{ pagina.paginator.num_pages }}</span>
+        {% if pagina.has_next %}<a class="btn secondary" href="?{% for k, v in request.GET.items %}{% if k != 'pagina' %}{{ k }}={{ v|urlencode }}&{% endif %}{% endfor %}pagina={{ pagina.next_page_number }}">Meno recenti ›</a>{% endif %}
+    </div>
+    {% endif %}
+    {% else %}
+    <p class="empty">Nessun movimento.</p>
+    {% endif %}
+</section>
+{% endblock %}

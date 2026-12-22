@@ -1,4 +1,3 @@
-import secrets
 from uuid import uuid4
 
 from django.conf import settings
@@ -8,6 +7,8 @@ from django.db.models.functions import Upper
 from django.forms import ValidationError
 from django.urls import reverse
 from django.utils import timezone
+
+from gesti_pc.tokens import ALFABETO, normalizza_token, nuovo_token
 
 from .codicefiscale import CodiceFiscale
 
@@ -157,12 +158,12 @@ class Volontario(models.Model):
 # Alfabeto di Crockford (base32 senza I, L, O, U): niente caratteri ambigui se il
 # codice va letto o digitato a mano, e tutto maiuscolo così l'URL nel QR code può
 # usare la modalità alfanumerica (QR più piccolo e più facile da leggere).
-BADGE_ALFABETO = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+BADGE_ALFABETO = ALFABETO
 BADGE_LUNGHEZZA = 10  # 50 bit casuali
 
 
 def _nuovo_badge_token() -> str:
-    return "".join(secrets.choice(BADGE_ALFABETO) for _ in range(BADGE_LUNGHEZZA))
+    return nuovo_token(BADGE_LUNGHEZZA)
 
 
 class Badge(models.Model):
@@ -209,39 +210,7 @@ class Badge(models.Model):
 
 def normalizza_badge_token(token: str) -> str:
     """Corregge gli errori tipici di chi digita il codice a mano (O→0, I/L→1)."""
-    return token.upper().translate(str.maketrans("OIL", "011"))
-
-
-class TipoOggetto(models.Model):
-    pkid = models.UUIDField(primary_key=True, null=False, default=uuid4)
-    tipo = models.CharField(max_length=20)
-
-    class Meta:
-        verbose_name = "Tipo Oggetto"
-        verbose_name_plural = "Tipi Oggetto"
-
-    def __str__(self) -> str:
-        return self.tipo
-
-
-class Oggetto(models.Model):
-    pkid = models.UUIDField(primary_key=True, null=False, default=uuid4)
-    fkorganizzazione = models.ForeignKey(
-        Organizzazione,
-        on_delete=models.SET_NULL,
-        blank=False,
-        null=True,
-        verbose_name="Organizzazione",
-    )
-    descrizione = models.TextField(blank=True)
-    tipo = models.ForeignKey(TipoOggetto, on_delete=models.PROTECT, null=False)
-
-    class Meta:
-        verbose_name = "Oggetto"
-        verbose_name_plural = "Oggetti"
-
-    def __str__(self) -> str:
-        return f"{self.descrizione} - {self.fkorganizzazione}"
+    return normalizza_token(token)
 
 
 class TipoVeicolo(models.Model):
