@@ -1043,7 +1043,9 @@ function vanoDalHash() {
 $("[data-vista]").addEventListener("click", () => vistaInsieme());
 window.addEventListener("hashchange", () => {
   const token = vanoDalHash();
-  if (token && token !== selVano) apriVano(token);
+  if (!token || token === selVano) return;
+  if (vani.has(token)) apriVano(token);
+  else window.location.href = `/m/${token}`; // vano di un altro locale
 });
 document.addEventListener("gestipc:themechange", () => {
   leggiColori();

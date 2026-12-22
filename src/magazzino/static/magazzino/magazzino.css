@@ -132,3 +132,13 @@
 .m3d-form-mobile .rotazioni button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
 .m3d-form-mobile .field-trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 8px; }
 .list li > .badge { align-self: center; white-space: nowrap; }
+
+/* Scelta a pulsanti radio (es. prestito / consumo) */
+.form .scelte { display: flex; flex-direction: column; gap: 6px; }
+.form .scelte label {
+  display: flex; align-items: center; gap: 10px; font-weight: 400; margin: 0; cursor: pointer;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
+}
+.form .scelte label:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.form .scelte input { width: 18px; height: 18px; margin: 0; padding: 0; accent-color: var(--accent); flex: none; }
+.form .scelte > div { margin: 0; }

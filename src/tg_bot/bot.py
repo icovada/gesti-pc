@@ -463,6 +463,7 @@ async def dove(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     righe, totale = await sync_to_async(magazzino_avvisi.cerca)(testo)
+    fuori = await sync_to_async(magazzino_avvisi.cerca_fuori)(testo)
     vani = magazzino_avvisi.vani_distinti(righe)[:5]
     # I pulsanti Mini App funzionano solo in chat privata e con HTTPS.
     mini_app = update.effective_chat.type == "private" and get_webapp_url() is not None
@@ -477,7 +478,7 @@ async def dove(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         else:
             pulsanti.append([InlineKeyboardButton(etichetta, url=url)])
     await update.message.reply_text(
-        magazzino_avvisi.testo_dove(testo, righe, totale),
+        magazzino_avvisi.testo_dove(testo, righe, totale, fuori),
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(pulsanti) if pulsanti else None,
         link_preview_options=LinkPreviewOptions(is_disabled=True),
@@ -503,6 +504,36 @@ async def send_magazzino_alerts(context: ContextTypes.DEFAULT_TYPE) -> None:
         await sync_to_async(magazzino_avvisi.segna_inviati)(avvisi)
     else:
         logger.warning("Avvisi di magazzino senza destinatari raggiungibili")
+
+
+async def send_prestiti_reminders(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """A fine servizio/attività ricorda a chi ha materiale in prestito di riportarlo."""
+    messaggi = await sync_to_async(magazzino_avvisi.prepara_promemoria_prestiti)()
+    url = get_webapp_url()
+    for telegram_id, testo, pks in messaggi:
+        tastiera = None
+        if url:
+            tastiera = InlineKeyboardMarkup(
+                [
+                    [
+                        InlineKeyboardButton(
+                            "Registra il rientro",
+                            web_app=WebAppInfo(url=f"{url}magazzino/prestiti/?miei=1"),
+                        )
+                    ]
+                ]
+            )
+        try:
+            await context.bot.send_message(
+                chat_id=telegram_id,
+                text=testo,
+                parse_mode="HTML",
+                reply_markup=tastiera,
+            )
+        except Exception as e:
+            logger.error(f"Promemoria prestiti a {telegram_id} non inviato: {e}")
+            continue
+        await sync_to_async(magazzino_avvisi.segna_promemoria)(pks)
 
 
 async def handle_clock_in_callback(
@@ -1597,6 +1628,7 @@ def create_application() -> Application:
     job_queue.run_repeating(send_scheduled_task_reminders, interval=60, first=20)
     job_queue.run_repeating(send_clock_out_reminders, interval=60, first=30)
     job_queue.run_daily(send_equipment_reminders, time=dt_time(20, 0, 0))
+    job_queue.run_repeating(send_prestiti_reminders, interval=300, first=35)
     job_queue.run_daily(
         send_magazzino_alerts,
         time=dt_time(8, 0, 0, tzinfo=ZoneInfo("Europe/Rome")),

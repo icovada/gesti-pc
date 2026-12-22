@@ -2,6 +2,7 @@
 {% load static %}
 {% block title %}Magazzino — GestiPC{% endblock %}
 {% block head %}<link rel="stylesheet" href="{% static 'magazzino/magazzino.css' %}">{% endblock %}
+{% block scripts %}<script src="{% static 'magazzino/scansiona.js' %}"></script>{% endblock %}
 {% block content %}
 <div class="card-head">
     <h1>Magazzino</h1>
@@ -10,7 +11,9 @@
         <a class="btn" href="{% url 'magazzino:carico' %}">Carico</a>
         <a class="btn secondary" href="{% url 'magazzino:rientro' %}">Restituzione dotazione</a>
         {% endif %}
+        <a class="btn secondary" href="{% url 'magazzino:prestiti' %}">Fuori{% if n_fuori %} ({{ n_fuori }}){% endif %}</a>
         <a class="btn secondary" href="{% url 'magazzino:movimenti' %}">Movimenti</a>
+        <button class="btn secondary" type="button" data-scansiona hidden>📷 Scansiona</button>
     </div>
 </div>
 
@@ -18,6 +21,20 @@
     <input type="search" name="q" value="{{ q }}" placeholder="Cerca: tenda, torcia, matricola…" aria-label="Cerca nel magazzino">
     <button class="btn" type="submit">Cerca</button>
 </form>
+
+{% if miei_fuori %}
+<section class="card">
+    <div class="card-head">
+        <h2>Hai in prestito</h2>
+        <a href="{% url 'magazzino:prestiti' %}?miei=1">Tutti ›</a>
+    </div>
+    <ul class="list">
+        {% for p in miei_fuori %}
+        <li><span>{{ p.descrizione }}</span><a href="{% url 'magazzino:prestito_rientro' p.pk %}">Rientro ›</a></li>
+        {% endfor %}
+    </ul>
+</section>
+{% endif %}
 
 {% if risultati is not None %}
 <section class="card">

@@ -20,6 +20,22 @@
     <p class="empty">Nessuna dotazione assegnata.</p>
     {% endif %}
 </section>
+{% if prestiti %}
+<section class="card">
+    <h2>In prestito dal magazzino <span class="count">{{ prestiti|length }}</span></h2>
+    <ul class="list">
+        {% for p in prestiti %}
+        <li>
+            <div>
+                <div>{{ p.descrizione }}</div>
+                <div class="muted">dal {{ p.created_at|date:"j M Y" }}{% if p.attivita %} · {{ p.attivita }}{% endif %}</div>
+            </div>
+            <a class="nowrap" href="{% url 'magazzino:prestito_rientro' p.pk %}">Rientro ›</a>
+        </li>
+        {% endfor %}
+    </ul>
+</section>
+{% endif %}
 {% if restituite %}
 <section class="card">
     <h2>Restituite <span class="count">{{ restituite|length }}</span></h2>

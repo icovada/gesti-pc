@@ -6,10 +6,12 @@ Condivise da web app, admin e test; il bot le userà allo stesso modo.
 from datetime import date
 
 from django.db import transaction
+from django.utils import timezone
 
+from servizio.models import Incarico, ScheduledTask, Servizio
 from volontario.models import Volontario
 
-from .models import Articolo, Dotazione, Giacenza, Movimento, Vano
+from .models import Articolo, Dotazione, Giacenza, Movimento, Prestito, Vano
 
 
 class OperazioneError(Exception):
@@ -292,3 +294,115 @@ def ritira_dotazione(
         dotazione=dotazione,
         note=note or ("" if rimetti_in_magazzino else "Non rimessa in magazzino"),
     )
+
+
+# --- Prestiti --------------------------------------------------------------------
+
+
+@transaction.atomic
+def presta(
+    giacenza: Giacenza,
+    quantita: int,
+    volontario: Volontario,
+    utente,
+    *,
+    attivita=None,
+    note: str = "",
+) -> Prestito:
+    """Il materiale esce dal vano e resta aperto a nome del volontario finché non
+    rientra. `attivita` è un Servizio, uno ScheduledTask o un Incarico (o None)."""
+    riga = _blocca(giacenza)
+    da_vano = riga.vano
+    _togli(riga, quantita)
+    prestito = Prestito.objects.create(
+        articolo=riga.articolo,
+        taglia=riga.taglia,
+        matricola=riga.matricola,
+        scadenza=riga.scadenza,
+        quantita=quantita,
+        quantita_iniziale=quantita,
+        da_vano=da_vano,
+        volontario=volontario,
+        servizio=attivita if isinstance(attivita, Servizio) else None,
+        task=attivita if isinstance(attivita, ScheduledTask) else None,
+        incarico=attivita if isinstance(attivita, Incarico) else None,
+        utente=utente,
+        note=note,
+    )
+    Movimento.objects.create(
+        tipo=Movimento.Tipo.PRESTITO,
+        articolo=riga.articolo,
+        taglia=riga.taglia,
+        matricola=riga.matricola,
+        quantita=quantita,
+        da_vano=da_vano,
+        volontario=volontario,
+        utente=utente,
+        prestito=prestito,
+        note=note,
+    )
+    return prestito
+
+
+@transaction.atomic
+def rientra(
+    prestito: Prestito,
+    rientrati: int,
+    vano: Vano | None,
+    utente,
+    *,
+    persi: int = 0,
+    note: str = "",
+) -> Prestito:
+    """Rientro (anche parziale) di un prestito: `rientrati` tornano nel vano,
+    `persi` si chiudono come non rientrati. Quando non manca più nulla il
+    prestito si chiude."""
+    prestito = (
+        Prestito.objects.select_for_update()
+        .select_related("articolo")
+        .get(pk=prestito.pk)
+    )
+    if not prestito.aperto:
+        raise OperazioneError("Questo prestito è già chiuso.")
+    if rientrati < 0 or persi < 0 or rientrati + persi < 1:
+        raise OperazioneError("Indica quanti pezzi rientrano o non rientrano.")
+    if rientrati + persi > prestito.quantita:
+        raise OperazioneError(f"Ne mancano solo {prestito.quantita}.")
+    comuni = {
+        "articolo": prestito.articolo,
+        "taglia": prestito.taglia,
+        "matricola": prestito.matricola,
+        "volontario": prestito.volontario,
+        "utente": utente,
+        "prestito": prestito,
+    }
+    if rientrati:
+        _aggiungi(
+            prestito.articolo,
+            vano,
+            rientrati,
+            taglia=prestito.taglia,
+            matricola=prestito.matricola,
+            scadenza=prestito.scadenza,
+        )
+        Movimento.objects.create(
+            tipo=Movimento.Tipo.RIENTRO,
+            quantita=rientrati,
+            a_vano=vano,
+            note=note,
+            **comuni,
+        )
+    if persi:
+        Movimento.objects.create(
+            tipo=Movimento.Tipo.PERSO,
+            quantita=persi,
+            note=note or "Non rientrato",
+            **comuni,
+        )
+    prestito.quantita -= rientrati + persi
+    campi = ["quantita"]
+    if not prestito.quantita:
+        prestito.chiuso_at = timezone.now()
+        campi.append("chiuso_at")
+    prestito.save(update_fields=campi)
+    return prestito

@@ -344,6 +344,12 @@ class Articolo(models.Model):
         related_name="articoli",
         help_text="Se è una dotazione personale, si può consegnare a un volontario.",
     )
+    da_restituire = models.BooleanField(
+        "si presta",
+        default=False,
+        help_text="Torna in magazzino dopo l'uso (tenda, radio…): il prelievo "
+        "propone il prestito invece del consumo.",
+    )
     avviso_scorta_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta:
@@ -477,6 +483,9 @@ class Movimento(models.Model):
         RETTIFICA = "rettifica", "Rettifica inventario"
         CONSEGNA = "consegna", "Consegna dotazione"
         RESTITUZIONE = "restituzione", "Restituzione dotazione"
+        PRESTITO = "prestito", "Prestito"
+        RIENTRO = "rientro", "Rientro prestito"
+        PERSO = "perso", "Non rientrato"
 
     pkid = models.UUIDField(default=uuid4, primary_key=True)
     tipo = models.CharField(max_length=20, choices=Tipo.choices)
@@ -525,6 +534,13 @@ class Movimento(models.Model):
         blank=True,
         related_name="movimenti",
     )
+    prestito = models.ForeignKey(
+        "Prestito",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="movimenti",
+    )
     note = models.CharField(max_length=200, blank=True)
     created_at = models.DateTimeField("quando", auto_now_add=True)
 
@@ -535,3 +551,103 @@ class Movimento(models.Model):
 
     def __str__(self) -> str:
         return f"{self.get_tipo_display()} {self.articolo} ×{self.quantita}"
+
+
+class PrestitoQuerySet(models.QuerySet):
+    def aperti(self):
+        return self.filter(chiuso_at__isnull=True)
+
+
+class Prestito(models.Model):
+    """Materiale uscito dal magazzino che deve tornare: chi lo ha, per cosa, da dove.
+
+    Il materiale è già tolto dalla giacenza; `quantita` è quanto manca ancora.
+    Taglia, matricola e scadenza servono a ricreare la riga al rientro.
+    """
+
+    pkid = models.UUIDField(default=uuid4, primary_key=True)
+    articolo = models.ForeignKey(
+        Articolo, on_delete=models.PROTECT, related_name="prestiti"
+    )
+    taglia = models.CharField(max_length=10, blank=True)
+    matricola = models.CharField(max_length=50, blank=True)
+    scadenza = models.DateField(null=True, blank=True)
+    quantita = models.PositiveIntegerField("quantità fuori")
+    quantita_iniziale = models.PositiveIntegerField("quantità prestata")
+    da_vano = models.ForeignKey(
+        Vano,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="prestiti",
+        help_text="Da dove è uscito: il rientro lo propone come destinazione.",
+    )
+    volontario = models.ForeignKey(
+        Volontario, on_delete=models.PROTECT, related_name="prestiti"
+    )
+    servizio = models.ForeignKey(
+        "servizio.Servizio",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="prestiti",
+    )
+    task = models.ForeignKey(
+        "servizio.ScheduledTask",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="prestiti",
+        verbose_name="attività",
+    )
+    incarico = models.ForeignKey(
+        "servizio.Incarico",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="prestiti",
+    )
+    utente = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="Chi ha registrato il prestito.",
+    )
+    note = models.CharField(max_length=200, blank=True)
+    created_at = models.DateTimeField("uscito il", auto_now_add=True)
+    chiuso_at = models.DateTimeField("chiuso il", null=True, blank=True)
+    # Promemoria già inviati (a fine servizio/attività; ritardo ai magazzinieri).
+    promemoria_at = models.DateTimeField(null=True, blank=True, editable=False)
+    avviso_ritardo_at = models.DateTimeField(null=True, blank=True, editable=False)
+
+    objects = PrestitoQuerySet.as_manager()
+
+    class Meta:
+        verbose_name = "Prestito"
+        verbose_name_plural = "Prestiti"
+        ordering = ["-created_at"]
+        permissions = [
+            ("presta_ad_altri", "Può prestare materiale ad altri volontari"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.descrizione} — {self.volontario.nome} {self.volontario.cognome}"
+
+    @property
+    def descrizione(self) -> str:
+        parti = [self.articolo.nome]
+        if self.taglia:
+            parti.append(f"tg. {self.taglia}")
+        if self.matricola:
+            parti.append(f"#{self.matricola}")
+        return " ".join(parti) + f" ×{self.quantita}"
+
+    @property
+    def attivita(self):
+        return self.servizio or self.task or self.incarico
+
+    @property
+    def aperto(self) -> bool:
+        return self.chiuso_at is None

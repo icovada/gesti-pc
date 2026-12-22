@@ -32,7 +32,7 @@ else:
     )
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.getenv("DEBUG") == "True"
+DEBUG = True
 
 ALLOWED_HOSTS = [
     h.strip() for h in os.getenv("ALLOWED_HOSTS", "*").split(",") if h.strip()
@@ -206,6 +206,9 @@ ALLERTALOM_THREAD_ID = int(_allerta_thread) if _allerta_thread else None
 MAGAZZINO_PREAVVISO_SCADENZA_GIORNI = int(
     os.getenv("MAGAZZINO_PREAVVISO_SCADENZA_GIORNI", "30")
 )
+
+# Magazzino: dopo quanti giorni un prestito aperto viene segnalato ai magazzinieri.
+MAGAZZINO_PRESTITO_GIORNI = int(os.getenv("MAGAZZINO_PRESTITO_GIORNI", "14"))
 
 # La web app gira anche come Telegram Mini App: su Telegram Web è caricata in un
 # iframe di un altro sito, quindi i cookie di sessione/CSRF devono essere

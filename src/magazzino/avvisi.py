@@ -4,17 +4,18 @@ Funzioni sincrone: il bot le chiama con `sync_to_async`.
 """
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from html import escape
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from tg_bot.models import TelegramUser
 
-from .models import Articolo, Giacenza, articoli_sotto_scorta
+from .models import Articolo, Giacenza, Prestito, articoli_sotto_scorta
 
 LIMITE_RISULTATI = 10
 
@@ -42,13 +43,40 @@ def riga_dove(g: Giacenza) -> str:
     return f"• <b>{escape(g.descrizione)}</b> — {escape(dove)}"
 
 
-def testo_dove(testo: str, righe: list[Giacenza], totale: int) -> str:
-    if not righe:
+def cerca_fuori(testo: str) -> list[Prestito]:
+    """Prestiti aperti dell'articolo cercato: anche quello che non è sullo scaffale."""
+    testo = testo.strip()
+    return list(
+        Prestito.objects.aperti()
+        .filter(
+            Q(articolo__nome__icontains=testo)
+            | Q(articolo__categoria__nome__icontains=testo)
+            | Q(matricola__icontains=testo)
+        )
+        .select_related("articolo", "volontario")[:LIMITE_RISULTATI]
+    )
+
+
+def riga_fuori(p: Prestito) -> str:
+    chi = f"{p.volontario.nome} {p.volontario.cognome}"
+    return (
+        f"• <b>{escape(p.descrizione)}</b> — in prestito a {escape(chi)} "
+        f"dal {p.created_at:%d/%m}"
+    )
+
+
+def testo_dove(
+    testo: str, righe: list[Giacenza], totale: int, fuori: list[Prestito] = ()
+) -> str:
+    if not righe and not fuori:
         return f"🔍 Nessun materiale trovato per «{escape(testo)}»."
     parti = [f"🔍 <b>{escape(testo)}</b>\n"]
     parti += [riga_dove(g) for g in righe]
     if totale > len(righe):
-        parti.append(f"\n…e altri {totale - len(righe)}: cerca nell'app.")
+        parti.append(f"…e altri {totale - len(righe)}: cerca nell'app.")
+    if fuori:
+        parti.append("\n📤 <b>Fuori</b>")
+        parti += [riga_fuori(p) for p in fuori]
     return "\n".join(parti)
 
 
@@ -71,6 +99,7 @@ class Avvisi:
     destinatari: list[int] = field(default_factory=list)
     scadenze: list[tuple[str, str]] = field(default_factory=list)  # (pk, stato)
     scorte: list[str] = field(default_factory=list)  # pk degli articoli
+    ritardi: list[str] = field(default_factory=list)  # pk dei prestiti
 
 
 def destinatari() -> list[int]:
@@ -132,11 +161,27 @@ def prepara_avvisi(oggi: date | None = None) -> Avvisi:
         pk__in=[a.pk for a in sotto]
     ).update(avviso_scorta_at=None)
 
+    righe_ritardo = []
+    limite = timezone.now() - timedelta(days=settings.MAGAZZINO_PRESTITO_GIORNI)
+    for p in (
+        Prestito.objects.aperti()
+        .filter(created_at__lte=limite, avviso_ritardo_at__isnull=True)
+        .select_related("articolo", "volontario")
+        .order_by("created_at")
+    ):
+        avvisi.ritardi.append(p.pk)
+        righe_ritardo.append(riga_fuori(p))
+
     parti = []
     if righe_scadenza:
         parti.append("⏳ <b>Materiale in scadenza</b>\n" + "\n".join(righe_scadenza))
     if righe_scorta:
         parti.append("📉 <b>Sotto la scorta minima</b>\n" + "\n".join(righe_scorta))
+    if righe_ritardo:
+        parti.append(
+            f"📤 <b>In prestito da più di {settings.MAGAZZINO_PRESTITO_GIORNI} "
+            "giorni</b>\n" + "\n".join(righe_ritardo)
+        )
     if parti:
         avvisi.testo = "📦 <b>Magazzino</b>\n\n" + "\n\n".join(parti)
         avvisi.destinatari = destinatari()
@@ -154,3 +199,49 @@ def segna_inviati(avvisi: Avvisi) -> None:
     Articolo.objects.filter(pk__in=avvisi.scorte).update(
         avviso_scorta_at=timezone.now()
     )
+    Prestito.objects.filter(pk__in=avvisi.ritardi).update(
+        avviso_ritardo_at=timezone.now()
+    )
+
+
+# --- Promemoria di rientro a fine servizio/attività ---------------------------------
+
+
+def prepara_promemoria_prestiti(adesso=None) -> list[tuple[int, str, list]]:
+    """(telegram_id, testo, pk dei prestiti) per chi ha ancora materiale preso per
+    un servizio finito o un'attività scaduta o completata. Un promemoria per prestito."""
+    adesso = adesso or timezone.now()
+    finiti = (
+        Prestito.objects.aperti()
+        .filter(promemoria_at__isnull=True)
+        .filter(
+            Q(servizio__data_ora_fine__lte=adesso)
+            | Q(task__deadline__lte=adesso)
+            | Q(task__completed=True)
+        )
+        .select_related("articolo", "volontario__telegram_user", "servizio", "task")
+        .order_by("volontario", "created_at")
+    )
+    per_volontario: dict = {}
+    for p in finiti:
+        per_volontario.setdefault(p.volontario, []).append(p)
+    messaggi = []
+    for volontario, elenco in per_volontario.items():
+        tg_user = getattr(volontario, "telegram_user", None)
+        if tg_user is None or not tg_user.is_linked:
+            continue
+        righe = [
+            f"• <b>{escape(p.descrizione)}</b> ({escape(str(p.attivita))})"
+            for p in elenco
+        ]
+        testo = (
+            "📦 <b>Materiale da riportare in magazzino</b>\n\n"
+            + "\n".join(righe)
+            + "\n\nQuando lo rimetti a posto, registra il rientro dall'app."
+        )
+        messaggi.append((tg_user.telegram_id, testo, [p.pk for p in elenco]))
+    return messaggi
+
+
+def segna_promemoria(pks: list) -> None:
+    Prestito.objects.filter(pk__in=pks).update(promemoria_at=timezone.now())

@@ -117,6 +117,14 @@ src/
   log; consegna creates a `Dotazione`, ritiro closes it and can put it back in stock).
   Permissions: `magazzino.movimenta` (stock ops), `magazzino.gestisci_layout` (rooms/furniture);
   viewing needs only login
+- `Prestito` — a loan: items out of a vano on a volunteer's name, optionally for a `Servizio`,
+  `ScheduledTask` or `Incarico`, until `operazioni.rientra()` (partial returns; `persi` closes
+  missing pieces as `Movimento` "perso"). Stock is removed at loan time; the row keeps taglia/
+  matricola/scadenza to recreate it. `Articolo.da_restituire` makes "Prendi" default to loan.
+  Taking items needs `add_prestito` (loan to yourself) or `movimenta` (consume); lending to
+  someone else needs `presta_ad_altri`. The **Magazziniere** group (created by migration 0005)
+  has movimenta + add/change_prestito + presta_ad_altri. A loan is returned by its borrower or
+  by anyone with movimenta / presta_ad_altri
 
 Side effects (e.g. sending/updating polls when a `Servizio` is created or changed) are
 wired through Django **signals** — see `src/servizio/signals.py`.
@@ -136,7 +144,7 @@ uv run src/manage.py runbot     # polling mode
 **Commands:** `/start` (account linking via codice fiscale), `/help`,
 `/entrata` (clock in — auto-links to active Servizio), `/uscita` (clock out),
 `/agenda` (next 14 days), `/calendario` (personal iCal link; private chats only), `/login` (one-time web-login token),
-`/dove <testo>` (warehouse search, buttons open the vano page — Mini App in private chats; texts in `magazzino/avvisi.py`).
+`/dove <testo>` (warehouse search incl. items out on loan, buttons open the vano page — Mini App in private chats; texts in `magazzino/avvisi.py`).
 Profile, hours and servizio creation live in the web app (chat menu button "App").
 
 **Callback handlers:** poll answers → `VolontarioServizioMap`; clock-in/clock-out buttons; task-start and checklist-toggle (broadcasts updates to all
@@ -148,7 +156,9 @@ close expired polls, scheduled-task reminders (48h before), clock-out reminders 
 time), equipment reminders (day before, 8 PM), weekly summary (Monday 9 AM Rome),
 warehouse alerts (`send_magazzino_alerts`, 8 AM Rome: expiring/expired giacenze and articoli
 under `scorta_minima`, private message to linked users with `magazzino.movimenta`; de-duplicated
-via `Giacenza.avviso_scadenza*` and `Articolo.avviso_scorta_at`),
+via `Giacenza.avviso_scadenza*` and `Articolo.avviso_scorta_at`; also loans open longer than
+`MAGAZZINO_PRESTITO_GIORNI`, once each), loan reminders (`send_prestiti_reminders`, every 5 min:
+borrowers whose servizio ended or task is due/completed, once per loan),
 AllertaLOM weather-alert checks (per-category polling; see `src/tg_bot/allertalom.py`).
 
 **AllertaLOM weather alerts** (`src/tg_bot/allertalom.py`): the `check_allerte` job polls the
@@ -225,7 +235,10 @@ requires the `servizio.view_report_ore` permission; Chart.js charts, per-volunte
   Django form (`forms.py`) that also works standalone (QR scan, no WebGL). Selects marked
   `data-scegli-vano` get a "Scegli nel 3D" button. Users with `gestisci_layout` get an editor:
   add / drag (10 cm snap) / rotate / resize / delete mobili via JSON endpoints that re-run
-  `Mobile.clean()`. `etichette/?mobili=<pk,…>` is the A4 QR label sheet (also an admin action).
+  `Mobile.clean()`. `prestiti/` lists open loans (`?miei=1`), `prestiti/<pk>/rientro/`
+  returns them; your open loans also show on `/app/` and in the profile's `dotazioni`. Inside
+  Telegram a 📷 button (`scansiona.js`, `showScanQrPopup`) scans a vano label.
+  `etichette/?mobili=<pk,…>` is the A4 QR label sheet (also an admin action).
   Deep links: `locale/<pk>/#vano=<TOKEN>`, `?cerca=<testo>`.
 - Clock-in/out logic shared with the app lives in `servizio/timbrature.py`. A clock-in made
   outside the bot (app button, notification action) also sends the volunteer a Telegram
@@ -251,6 +264,7 @@ requires the `servizio.view_report_ore` permission; Chart.js charts, per-volunte
 | `ALLERTALOM_HORIZON_HOURS` | Look-ahead window for an "active" alert (default `24`) |
 | `ALLERTALOM_MIN_LEVEL` | Minimum level that triggers a notification (default `1`=giallo) |
 | `ALLERTALOM_THREAD_ID` | Forum topic ID for weather alerts; empty (default) posts to the main "General" topic |
+| `MAGAZZINO_PRESTITO_GIORNI` | Days after which an open loan is reported to the magazzinieri (default `14`) |
 | `MAGAZZINO_PREAVVISO_SCADENZA_GIORNI` | Days before a giacenza's `scadenza` that it counts as expiring (default `30`) |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | Web Push keys, from `manage.py genvapid`; empty disables push. Never rotate (existing devices stop receiving) |
 | `VAPID_SUBJECT` | Contact for push services (`mailto:` or `https:`) |

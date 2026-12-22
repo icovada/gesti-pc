@@ -9,6 +9,10 @@ urlpatterns = [
     path("movimenti/", views.movimenti, name="movimenti"),
     path("carico/", views.carico, name="carico"),
     path("rientro/", views.rientro, name="rientro"),
+    path("prestiti/", views.prestiti, name="prestiti"),
+    path(
+        "prestiti/<uuid:pk>/rientro/", views.prestito_rientro, name="prestito_rientro"
+    ),
     path("etichette/", views.etichette_stampa, name="etichette"),
     path("locale/nuovo/", views.locale_form, name="locale_nuovo"),
     path("locale/<uuid:pk>/", views.locale_3d, name="locale"),

@@ -26,6 +26,7 @@
                 <div class="m3d-risultati" data-risultati hidden></div>
             </div>
             <div class="m3d-strumenti">
+                <button class="btn secondary" type="button" data-scansiona hidden aria-label="Scansiona un'etichetta">📷</button>
                 <button class="btn secondary" type="button" data-vista title="Rimetti la vista d'insieme" aria-label="Vista d'insieme">⌂</button>
                 {% if perms.magazzino.gestisci_layout %}
                 <button class="btn secondary" type="button" data-modifica aria-pressed="false">Modifica layout</button>
@@ -75,4 +76,5 @@
 {% endblock %}
 {% block scripts %}
 <script type="module" src="{% static 'magazzino/magazzino3d.js' %}"></script>
+<script src="{% static 'magazzino/scansiona.js' %}"></script>
 {% endblock %}

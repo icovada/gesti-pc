@@ -12,6 +12,7 @@ from .models import (
     Locale,
     Mobile,
     Movimento,
+    Prestito,
     RequisitoServizioType,
     TipoDotazione,
     Vano,
@@ -177,7 +178,11 @@ class ArticoloAdmin(admin.ModelAdmin):
         "scorta_minima",
         "tipo_dotazione",
     ]
-    list_filter = ["categoria", ("tipo_dotazione", admin.EmptyFieldListFilter)]
+    list_filter = [
+        "categoria",
+        "da_restituire",
+        ("tipo_dotazione", admin.EmptyFieldListFilter),
+    ]
     search_fields = ["nome", "descrizione", "categoria__nome"]
     autocomplete_fields = ["categoria", "tipo_dotazione"]
     inlines = [GiacenzaInline]
@@ -258,3 +263,32 @@ class MovimentoAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+@admin.register(Prestito)
+class PrestitoAdmin(admin.ModelAdmin):
+    list_display = [
+        "created_at",
+        "articolo",
+        "quantita",
+        "quantita_iniziale",
+        "volontario",
+        "attivita",
+        "chiuso_at",
+    ]
+    list_filter = [("chiuso_at", admin.EmptyFieldListFilter), "articolo__categoria"]
+    search_fields = ["articolo__nome", "volontario__nome", "volontario__cognome"]
+    list_select_related = ["articolo", "volontario", "servizio", "task", "incarico"]
+    date_hierarchy = "created_at"
+    readonly_fields = [f.name for f in Prestito._meta.fields]
+
+    # Prestiti e rientri si registrano dall'app, così il registro resta coerente.
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description="Per")
+    def attivita(self, obj):
+        return obj.attivita or ""

@@ -9,6 +9,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import ProtectedError
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from gesti_pc.tokens import ALFABETO
 from tg_bot import bot
@@ -24,6 +25,7 @@ from .models import (
     Locale,
     Mobile,
     Movimento,
+    Prestito,
     TipoDotazione,
     Vano,
 )
@@ -521,3 +523,188 @@ class TokenTests(TestCase):
         vano = crea_mobile(crea_locale()).vani.first()
         self.assertTrue(set(vano.token) <= set(ALFABETO))
         self.assertTrue(Vano.objects.filter(token=vano.token).exists())
+
+
+class PrestitiTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth.models import Group
+
+        from servizio.models import Servizio
+
+        self.Group = Group
+        self.locale = crea_locale()
+        self.mobile = crea_mobile(self.locale)
+        self.vano = self.mobile.vani.get(riga=1, colonna=1)
+        self.tenda = Articolo.objects.create(nome="Tenda PI88", da_restituire=True)
+        self.capo = User.objects.create_user(username="capo")
+        self.riga = operazioni.carica(self.tenda, self.vano, 3, self.capo)
+        self.user = User.objects.create_user(username="mario")
+        self.mario = Volontario.objects.create(
+            codice_fiscale="RSSMRA90A01H501W",
+            nome="Mario",
+            cognome="Rossi",
+            user=self.user,
+        )
+        self.luigi = Volontario.objects.create(
+            codice_fiscale="VRDLGU85M01F205P", nome="Luigi", cognome="Verdi"
+        )
+        adesso = timezone.now()
+        self.servizio = Servizio.objects.create(
+            nome="Alluvione",
+            data_ora=adesso - timedelta(hours=1),
+            data_ora_fine=adesso + timedelta(hours=3),
+        )
+        self.url = reverse("magazzino:giacenza_azione", args=[self.riga.pk, "preleva"])
+        self.client.force_login(self.user)
+
+    def test_gruppo_magazziniere_creato(self):
+        gruppo = self.Group.objects.get(name="Magazziniere")
+        self.assertEqual(
+            set(gruppo.permissions.values_list("codename", flat=True)),
+            {"movimenta", "add_prestito", "change_prestito", "presta_ad_altri"},
+        )
+
+    def test_senza_permessi_non_si_prende(self):
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+        self.assertNotContains(
+            self.client.get(self.vano.get_absolute_url()), "Prendi in prestito"
+        )
+
+    def test_solo_prestito_per_se(self):
+        concedi(self.user, "add_prestito")
+        pagina = self.client.get(self.url)
+        self.assertNotContains(pagina, "Per chi")  # niente prestiti ad altri
+        self.assertNotContains(pagina, 'value="consumo"')  # né consumo
+        self.assertContains(pagina, f'value="servizio:{self.servizio.pk}" selected')
+        # Anche forzando i campi: va a nome suo e non può consumare.
+        r = self.client.post(
+            self.url,
+            {"modo": "consumo", "quantita": 1, "volontario": self.luigi.pk},
+        )
+        self.assertContains(r, "opzione valida")
+        self.assertFalse(Movimento.objects.filter(tipo="prelievo").exists())
+        r = self.client.post(
+            self.url,
+            {
+                "modo": "prestito",
+                "quantita": 2,
+                "volontario": self.luigi.pk,
+                "attivita": f"servizio:{self.servizio.pk}",
+            },
+        )
+        self.assertRedirects(r, self.vano.get_absolute_url())
+        prestito = Prestito.objects.get()
+        self.assertEqual(
+            (
+                prestito.volontario,
+                prestito.servizio,
+                prestito.quantita,
+                prestito.da_vano,
+            ),
+            (self.mario, self.servizio, 2, self.vano),
+        )
+        self.riga.refresh_from_db()
+        self.assertEqual(self.riga.quantita, 1)
+        self.assertEqual(Movimento.objects.get(tipo="prestito").prestito, prestito)
+
+    def test_solo_movimenta_consuma(self):
+        concedi(self.user, "movimenta")
+        r = self.client.post(self.url, {"quantita": 1})
+        self.assertRedirects(r, self.vano.get_absolute_url())
+        self.assertFalse(Prestito.objects.exists())
+        self.assertEqual(Movimento.objects.get(tipo="prelievo").volontario, self.mario)
+
+    def test_magazziniere_presta_ad_altri(self):
+        self.user.groups.add(self.Group.objects.get(name="Magazziniere"))
+        self.assertContains(self.client.get(self.url), "Per chi")
+        r = self.client.post(
+            self.url, {"modo": "prestito", "quantita": 1, "volontario": self.luigi.pk}
+        )
+        self.assertRedirects(r, self.vano.get_absolute_url())
+        self.assertEqual(Prestito.objects.get().volontario, self.luigi)
+
+    def test_rientro_parziale_e_persi(self):
+        prestito = operazioni.presta(self.riga, 3, self.mario, self.capo)
+        self.assertFalse(Giacenza.objects.exists())
+        url = reverse("magazzino:prestito_rientro", args=[prestito.pk])
+        # Chi ha il materiale registra il rientro senza permessi speciali.
+        r = self.client.post(url, {"rientrati": 1, "persi": 0, "vano": self.vano.token})
+        self.assertRedirects(r, self.vano.get_absolute_url())
+        prestito.refresh_from_db()
+        self.assertEqual(prestito.quantita, 2)
+        self.assertTrue(prestito.aperto)
+        r = self.client.post(url, {"rientrati": 1, "persi": 1, "vano": self.vano.token})
+        self.assertContains(r, "Spiega cosa")
+        altro = self.mobile.vani.get(riga=2, colonna=1)
+        self.client.post(
+            url, {"rientrati": 1, "persi": 1, "vano": altro.token, "note": "Strappata"}
+        )
+        prestito.refresh_from_db()
+        self.assertFalse(prestito.aperto)
+        self.assertEqual(Giacenza.objects.get(vano=self.vano).quantita, 1)
+        self.assertEqual(Giacenza.objects.get(vano=altro).quantita, 1)
+        self.assertEqual(Movimento.objects.get(tipo="perso").note, "Strappata")
+
+    def test_rientro_di_altri_richiede_permesso(self):
+        prestito = operazioni.presta(self.riga, 1, self.luigi, self.capo)
+        url = reverse("magazzino:prestito_rientro", args=[prestito.pk])
+        self.assertEqual(self.client.get(url).status_code, 403)
+        concedi(self.user, "presta_ad_altri")
+        self.assertEqual(self.client.get(url).status_code, 200)
+
+    def test_matricola_ricreata_al_rientro(self):
+        radio = Articolo.objects.create(nome="Radio", da_restituire=True)
+        riga = operazioni.carica(radio, self.vano, 1, self.capo, matricola="R-7")
+        prestito = operazioni.presta(riga, 1, self.mario, self.capo)
+        operazioni.rientra(prestito, 1, self.vano, self.capo)
+        self.assertEqual(Giacenza.objects.get(articolo=radio).matricola, "R-7")
+        with self.assertRaises(operazioni.OperazioneError):
+            operazioni.rientra(prestito, 1, self.vano, self.capo)
+
+    def test_elenchi(self):
+        operazioni.presta(self.riga, 1, self.mario, self.capo, attivita=self.servizio)
+        operazioni.presta(self.riga, 1, self.luigi, self.capo)
+        r = self.client.get(reverse("magazzino:prestiti"))
+        self.assertContains(r, "Luigi Verdi")
+        self.assertContains(r, "Alluvione")
+        r = self.client.get(reverse("magazzino:prestiti"), {"miei": "1"})
+        self.assertNotContains(r, "Luigi Verdi")
+        self.assertContains(self.client.get(reverse("webapp:home")), "Hai in prestito")
+        self.assertContains(
+            self.client.get(reverse("webapp:profilo_sezione", args=["dotazioni"])),
+            "In prestito dal magazzino",
+        )
+        self.assertContains(
+            self.client.get(self.vano.get_absolute_url()), "Fuori in prestito"
+        )
+
+    def test_dove_mostra_i_prestiti(self):
+        operazioni.presta(self.riga, 3, self.mario, self.capo)
+        righe, totale = avvisi.cerca("tenda")
+        testo = avvisi.testo_dove("tenda", righe, totale, avvisi.cerca_fuori("tenda"))
+        self.assertIn("in prestito a Mario Rossi", testo)
+
+    def test_promemoria_a_fine_servizio(self):
+        TelegramUser.objects.create(telegram_id=42, volontario=self.mario)
+        operazioni.presta(self.riga, 1, self.mario, self.capo, attivita=self.servizio)
+        self.assertEqual(avvisi.prepara_promemoria_prestiti(), [])
+        dopo = self.servizio.data_ora_fine + timedelta(minutes=1)
+        [(telegram_id, testo, pks)] = avvisi.prepara_promemoria_prestiti(dopo)
+        self.assertEqual(telegram_id, 42)
+        self.assertIn("Alluvione", testo)
+        avvisi.segna_promemoria(pks)
+        self.assertEqual(avvisi.prepara_promemoria_prestiti(dopo), [])
+
+    @override_settings(MAGAZZINO_PRESTITO_GIORNI=14)
+    def test_ritardo_ai_magazzinieri(self):
+        self.user.groups.add(self.Group.objects.get(name="Magazziniere"))
+        TelegramUser.objects.create(telegram_id=42, volontario=self.mario)
+        prestito = operazioni.presta(self.riga, 1, self.luigi, self.capo)
+        Prestito.objects.filter(pk=prestito.pk).update(
+            created_at=timezone.now() - timedelta(days=15)
+        )
+        a = avvisi.prepara_avvisi()
+        self.assertIn("da più di 14 giorni", a.testo)
+        self.assertEqual(a.destinatari, [42])
+        avvisi.segna_inviati(a)
+        self.assertNotIn("prestito", avvisi.prepara_avvisi().testo)

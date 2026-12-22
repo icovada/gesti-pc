@@ -24,6 +24,7 @@ from django.views.decorators.http import require_GET, require_POST
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
+from magazzino.models import Prestito
 from servizio.models import Incarico, Servizio
 from servizio.timbrature import (
     TimbraturaError,
@@ -173,6 +174,11 @@ def home(request):
         if context["turno_aperto"] is None:
             context["servizio_in_corso"] = servizio_in_corso()
             context["incarichi"] = list(Incarico.per_volontario(volontario))
+        context["prestiti_aperti"] = list(
+            Prestito.objects.aperti()
+            .filter(volontario=volontario)
+            .select_related("articolo")
+        )
     if is_coordinatore(request.user):
         context["servizi_aperti"] = turni_aperti_per_servizio()
     return render(request, "webapp/home.html", context)

@@ -102,6 +102,20 @@
 </section>
 {% endif %}
 
+{% if prestiti_aperti %}
+<section class="card">
+    <div class="card-head">
+        <h2>Hai in prestito dal magazzino</h2>
+        <a href="{% url 'magazzino:prestiti' %}?miei=1">Tutti ›</a>
+    </div>
+    <ul class="list">
+        {% for p in prestiti_aperti %}
+        <li><span>{{ p.descrizione }}</span><a href="{% url 'magazzino:prestito_rientro' p.pk %}">Rientro ›</a></li>
+        {% endfor %}
+    </ul>
+</section>
+{% endif %}
+
 <section class="card">
     <ul class="list">
         <li><a href="{% url 'magazzino:indice' %}">Magazzino: dove si trova il materiale</a><span class="muted">›</span></li>

@@ -26,12 +26,14 @@
                     {% if g.note %}{{ g.note }}{% endif %}
                 </div>
             </div>
-            {% if perms.magazzino.movimenta %}
+            {% if puo_prendere or perms.magazzino.movimenta %}
             <div class="row azioni-riga">
-                <a class="btn secondary" href="{% url 'magazzino:giacenza_azione' g.pk 'preleva' %}">Preleva</a>
+                {% if puo_prendere %}<a class="btn secondary" href="{% url 'magazzino:giacenza_azione' g.pk 'preleva' %}">{% if g.articolo.da_restituire %}Prendi in prestito{% else %}Preleva{% endif %}</a>{% endif %}
+                {% if perms.magazzino.movimenta %}
                 <a class="btn secondary" href="{% url 'magazzino:giacenza_azione' g.pk 'sposta' %}">Sposta</a>
                 {% if g.articolo.tipo_dotazione_id %}<a class="btn secondary" href="{% url 'magazzino:giacenza_azione' g.pk 'consegna' %}">Consegna</a>{% endif %}
                 <a class="btn link" href="{% url 'magazzino:giacenza_azione' g.pk 'rettifica' %}">Rettifica</a>
+                {% endif %}
             </div>
             {% endif %}
         </li>
@@ -47,6 +49,23 @@
     </div>
     {% endif %}
 </section>
+
+{% if fuori %}
+<section class="card">
+    <h2>Fuori in prestito</h2>
+    <ul class="list">
+        {% for p in fuori %}
+        <li>
+            <div>
+                <div>{{ p.descrizione }}</div>
+                <div class="muted">{{ p.volontario.nome }} {{ p.volontario.cognome }} · dal {{ p.created_at|date:"d/m" }}{% if p.attivita %} · {{ p.attivita }}{% endif %}</div>
+            </div>
+            <a href="{% url 'magazzino:prestito_rientro' p.pk %}">Rientro ›</a>
+        </li>
+        {% endfor %}
+    </ul>
+</section>
+{% endif %}
 
 {% if movimenti %}
 <section class="card">

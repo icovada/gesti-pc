@@ -10,7 +10,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 
-from magazzino.models import Dotazione
+from magazzino.models import Dotazione, Prestito
 from servizio.models import Timbratura, VolontarioServizioMap
 from volontario.models import CertificazioneVolontarioMap
 
@@ -54,6 +54,9 @@ def _dati(request, volontario) -> dict:
 def _dotazioni(request, volontario) -> dict:
     dotazioni = Dotazione.objects.filter(volontario=volontario).select_related("tipo")
     return {
+        "prestiti": Prestito.objects.aperti()
+        .filter(volontario=volontario)
+        .select_related("articolo", "servizio", "task", "incarico"),
         "attive": [d for d in dotazioni if d.is_attivo],
         "restituite": [d for d in dotazioni if not d.is_attivo],
     }

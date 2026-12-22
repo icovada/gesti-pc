@@ -1,0 +1,36 @@
+{% extends base_template %}
+{% load static %}
+{% block title %}Materiale fuori — Magazzino{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'magazzino/magazzino.css' %}">{% endblock %}
+{% block body_attrs %} data-back="{% url 'magazzino:indice' %}"{% endblock %}
+{% block content %}
+<h1>Materiale fuori</h1>
+<p class="lead">Prestiti aperti: il materiale è uscito dal magazzino e deve rientrare.</p>
+<form class="filters" method="get">
+    <a class="chip" href="?"{% if not miei %} aria-current="true"{% endif %}>Tutti</a>
+    <a class="chip" href="?miei=1"{% if miei %} aria-current="true"{% endif %}>Solo i miei</a>
+    {% if miei %}<input type="hidden" name="miei" value="1">{% endif %}
+    <input type="search" name="q" value="{{ q }}" placeholder="Articolo, volontario, servizio…" aria-label="Cerca">
+</form>
+<section class="card">
+    {% if prestiti %}
+    <ul class="list">
+        {% for p, gestibile in prestiti %}
+        <li>
+            <div>
+                <div>{{ p.descrizione }}{% if p.quantita != p.quantita_iniziale %} <span class="muted">(di {{ p.quantita_iniziale }})</span>{% endif %}</div>
+                <div class="muted">
+                    {{ p.volontario.nome }} {{ p.volontario.cognome }} · dal {{ p.created_at|date:"d/m/Y" }}
+                    {% if p.attivita %} · {{ p.attivita }}{% endif %}
+                    {% if p.da_vano %} · da <a href="{{ p.da_vano.get_absolute_url }}">{{ p.da_vano.etichetta }}</a>{% endif %}
+                </div>
+            </div>
+            {% if gestibile %}<a class="btn secondary" href="{% url 'magazzino:prestito_rientro' p.pk %}">Rientro</a>{% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty">Nessun prestito aperto.</p>
+    {% endif %}
+</section>
+{% endblock %}

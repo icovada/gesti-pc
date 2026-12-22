@@ -16,6 +16,7 @@ from django.db import transaction
 from django.db.models import Count, Prefetch, Q, Sum
 from django.http import Http404, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_POST
 
@@ -24,14 +25,17 @@ from webapp.views import permission_required, webapp_view
 
 from . import operazioni
 from .forms import (
+    PERM_PRESTA_AD_ALTRI,
     CaricoForm,
     ConsegnaForm,
     LocaleForm,
     MobileForm,
-    PrelievoForm,
+    PrendiForm,
     RettificaForm,
     RientroForm,
+    RientroPrestitoForm,
     SpostaForm,
+    modi_prelievo,
 )
 from .models import (
     Articolo,
@@ -39,6 +43,7 @@ from .models import (
     Locale,
     Mobile,
     Movimento,
+    Prestito,
     Vano,
     articoli_sotto_scorta,
 )
@@ -110,6 +115,12 @@ def indice(request):
             ),
             "in_scadenza": in_scadenza,
             "sotto_scorta": articoli_sotto_scorta(),
+            "n_fuori": Prestito.objects.aperti().count(),
+            "miei_fuori": Prestito.objects.aperti()
+            .filter(volontario=_volontario(request))
+            .select_related("articolo")
+            if _volontario(request)
+            else [],
             "oggi": oggi,
         },
     )
@@ -229,6 +240,10 @@ def vano_pagina(request, token):
         {
             "vano": vano,
             "giacenze": [(g, g.stato_scadenza(oggi)) for g in giacenze],
+            "fuori": Prestito.objects.aperti()
+            .filter(da_vano=vano)
+            .select_related("articolo", "volontario"),
+            "puo_prendere": puo_prendere(request.user),
             "movimenti": Movimento.objects.filter(Q(da_vano=vano) | Q(a_vano=vano))
             .select_related("articolo", "volontario")
             .order_by("-created_at")[:10],
@@ -324,35 +339,66 @@ def carico(request):
 
 
 AZIONI = {
-    "preleva": (PrelievoForm, "Prelievo", "Preleva"),
+    "preleva": (PrendiForm, "Prendi materiale", "Prendi"),
     "sposta": (SpostaForm, "Sposta", "Sposta"),
     "rettifica": (RettificaForm, "Rettifica quantità", "Salva"),
     "consegna": (ConsegnaForm, "Consegna a un volontario", "Consegna"),
 }
 
 
+def puo_prendere(user) -> bool:
+    """Prendere materiale richiede il permesso di prestito o di movimento."""
+    return bool(modi_prelievo(user))
+
+
 @webapp_view
-@permission_required(PERM_MOVIMENTA)
 def giacenza_azione(request, pk, azione):
     if azione not in AZIONI:
         raise Http404
+    consentito = (
+        puo_prendere(request.user)
+        if azione == "preleva"
+        else request.user.has_perm(PERM_MOVIMENTA)
+    )
+    if not consentito:
+        return render(request, "webapp/forbidden.html", status=403)
     giacenza = get_object_or_404(
         Giacenza.objects.select_related("articolo", "vano__mobile__locale"), pk=pk
     )
     if azione == "consegna" and not giacenza.articolo.tipo_dotazione_id:
         raise Http404
     classe, titolo, pulsante = AZIONI[azione]
-    form = classe(giacenza, request.POST or None)
+    if azione == "preleva":
+        form = classe(giacenza, request.user, request.POST or None)
+    else:
+        form = classe(giacenza, request.POST or None)
     if request.method == "POST" and form.is_valid():
         d = form.cleaned_data
         try:
-            if azione == "preleva":
+            if azione == "preleva" and d["modo"] == "prestito":
+                prestito = operazioni.presta(
+                    giacenza,
+                    d["quantita"],
+                    d["volontario"],
+                    request.user,
+                    attivita=d["attivita"],
+                    note=d["note"],
+                )
+                esito = (
+                    f"In prestito a {prestito.volontario.nome} "
+                    f"{prestito.volontario.cognome}: {giacenza.articolo} "
+                    f"×{d['quantita']}. Ricordati di registrarne il rientro."
+                )
+            elif azione == "preleva":
+                nota = d["note"]
+                if d["attivita"]:
+                    nota = f"{d['attivita']}" + (f" — {nota}" if nota else "")
                 operazioni.preleva(
                     giacenza,
                     d["quantita"],
                     request.user,
-                    volontario=_volontario(request),
-                    note=d["note"],
+                    volontario=d["volontario"],
+                    note=nota[:200],
                 )
                 esito = f"Prelevato: {giacenza.articolo} ×{d['quantita']}."
             elif azione == "sposta":
@@ -429,6 +475,95 @@ def rientro(request):
             "titolo": "Restituzione dotazione",
             "pulsante": "Registra",
             "indietro": vano.get_absolute_url() if vano else None,
+        },
+    )
+
+
+# --- Prestiti ------------------------------------------------------------------------
+
+
+def puo_gestire_prestito(user, prestito) -> bool:
+    """Il rientro lo registra chi ha il materiale, o chi gestisce il magazzino."""
+    proprio = getattr(user, "volontario", None)
+    return (
+        (proprio is not None and prestito.volontario_id == proprio.pk)
+        or user.has_perm(PERM_MOVIMENTA)
+        or user.has_perm(PERM_PRESTA_AD_ALTRI)
+    )
+
+
+@webapp_view
+def prestiti(request):
+    """Materiale fuori: tutti i prestiti aperti, o solo i miei."""
+    elenco = Prestito.objects.aperti().select_related(
+        "articolo",
+        "volontario",
+        "servizio",
+        "task",
+        "incarico",
+        "da_vano__mobile__locale",
+    )
+    miei = request.GET.get("miei") == "1"
+    proprio = _volontario(request)
+    if miei:
+        elenco = elenco.filter(volontario=proprio) if proprio else elenco.none()
+    q = request.GET.get("q", "").strip()
+    if q:
+        elenco = elenco.filter(
+            Q(articolo__nome__icontains=q)
+            | Q(volontario__nome__icontains=q)
+            | Q(volontario__cognome__icontains=q)
+            | Q(servizio__nome__icontains=q)
+            | Q(task__nome__icontains=q)
+            | Q(incarico__nome__icontains=q)
+        )
+    return _render(
+        request,
+        "magazzino/prestiti.html",
+        {
+            "prestiti": [(p, puo_gestire_prestito(request.user, p)) for p in elenco],
+            "miei": miei,
+            "q": q,
+        },
+    )
+
+
+@webapp_view
+def prestito_rientro(request, pk):
+    prestito = get_object_or_404(
+        Prestito.objects.select_related("articolo", "volontario", "da_vano"), pk=pk
+    )
+    if not puo_gestire_prestito(request.user, prestito):
+        return render(request, "webapp/forbidden.html", status=403)
+    if not prestito.aperto:
+        messages.info(request, "Questo prestito è già chiuso.")
+        return redirect("magazzino:prestiti")
+    form = RientroPrestitoForm(prestito, request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        d = form.cleaned_data
+        try:
+            operazioni.rientra(
+                prestito,
+                d["rientrati"],
+                d["vano"],
+                request.user,
+                persi=d["persi"],
+                note=d["note"],
+            )
+        except operazioni.OperazioneError as e:
+            form.add_error(None, str(e))
+        else:
+            messages.success(request, f"Rientro registrato: {prestito.articolo}.")
+            return _dopo(d["vano"] if d["rientrati"] else None)
+    return _render(
+        request,
+        "magazzino/azione.html",
+        {
+            "form": form,
+            "prestito": prestito,
+            "titolo": "Rientro dal prestito",
+            "pulsante": "Registra rientro",
+            "indietro": reverse("magazzino:prestiti"),
         },
     )
 

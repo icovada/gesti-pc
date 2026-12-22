@@ -1,7 +1,11 @@
-from datetime import date
+from datetime import date, timedelta
 
 from django import forms
+from django.core.exceptions import ValidationError
+from django.utils import timezone
 
+from servizio.models import Incarico, ScheduledTask, Servizio
+from servizio.timbrature import servizio_in_corso
 from volontario.models import Volontario
 
 from .models import Articolo, Categoria, Dotazione, Giacenza, Locale, Mobile, Vano
@@ -127,6 +131,152 @@ class SpostaForm(PrelievoForm):
         if (vano.pk if vano else None) == self.giacenza.vano_id:
             raise forms.ValidationError("Il materiale è già qui.")
         return vano
+
+
+PERM_PRESTITO = "magazzino.add_prestito"
+PERM_PRESTA_AD_ALTRI = "magazzino.presta_ad_altri"
+PERM_MOVIMENTA = "magazzino.movimenta"
+
+
+def modi_prelievo(user) -> list[tuple[str, str]]:
+    """Come può prendere materiale questo utente: prestito e/o consumo."""
+    modi = []
+    if user.has_perm(PERM_PRESTITO):
+        modi.append(("prestito", "In prestito: poi torna in magazzino"))
+    if user.has_perm(PERM_MOVIMENTA):
+        modi.append(("consumo", "Consumato: non torna"))
+    return modi
+
+
+def attivita_selezionabili() -> list:
+    """Scelte «per cosa» raggruppate: servizi vicini, attività aperte, incarichi."""
+    adesso = timezone.now()
+    servizi = Servizio.objects.filter(
+        data_ora__gte=adesso - timedelta(days=3),
+        data_ora__lte=adesso + timedelta(days=14),
+    ).order_by("data_ora")
+    task = ScheduledTask.objects.filter(completed=False).order_by("deadline")
+    incarichi = Incarico.objects.filter(attivo=True).order_by("nome")
+    gruppi = [("", "— nessuna —")]
+    for nome, chiave, oggetti, etichetta in (
+        (
+            "Servizi",
+            "servizio",
+            servizi,
+            lambda o: f"{o.nome} — {timezone.localtime(o.data_ora):%d/%m %H:%M}",
+        ),
+        (
+            "Attività",
+            "task",
+            task,
+            lambda o: f"{o.nome} — entro il {timezone.localtime(o.deadline):%d/%m}",
+        ),
+        ("Incarichi", "incarico", incarichi, str),
+    ):
+        voci = [(f"{chiave}:{o.pk}", etichetta(o)) for o in oggetti]
+        if voci:
+            gruppi.append((nome, voci))
+    return gruppi
+
+
+def attivita_da_valore(valore: str):
+    if not valore:
+        return None
+    chiave, _, pk = valore.partition(":")
+    modello = {"servizio": Servizio, "task": ScheduledTask, "incarico": Incarico}.get(
+        chiave
+    )
+    if modello is None:
+        return None
+    try:
+        return modello.objects.filter(pk=pk).first()
+    except ValidationError:
+        return None
+
+
+class PrendiForm(PrelievoForm):
+    """Prelievo da un vano: in prestito (torna) o consumato, per sé o, con
+    `presta_ad_altri`, per un altro volontario."""
+
+    modo = forms.ChoiceField(
+        label="Come", widget=forms.RadioSelect(attrs={"class": "scelte"})
+    )
+    volontario = VolontarioChoiceField(
+        label="Per chi", required=False, empty_label="— io —"
+    )
+    attivita = forms.ChoiceField(label="Per cosa", required=False)
+
+    field_order = ["modo", "quantita", "volontario", "attivita", "note"]
+
+    def __init__(self, giacenza, user, *args, **kwargs):
+        super().__init__(giacenza, *args, **kwargs)
+        self.user = user
+        self.proprio = getattr(user, "volontario", None)
+        modi = modi_prelievo(user)
+        self.fields["modo"].choices = modi
+        preferito = "prestito" if giacenza.articolo.da_restituire else "consumo"
+        valori = [m for m, _ in modi]
+        self.fields["modo"].initial = preferito if preferito in valori else valori[0]
+        if len(modi) == 1:
+            self.fields["modo"].widget = forms.HiddenInput()
+            self.fields["modo"].required = False
+        if user.has_perm(PERM_PRESTA_AD_ALTRI):
+            self.fields["volontario"].initial = self.proprio
+        else:
+            del self.fields["volontario"]
+        self.fields["attivita"].choices = attivita_selezionabili()
+        in_corso = servizio_in_corso()
+        if in_corso:
+            self.fields["attivita"].initial = f"servizio:{in_corso.pk}"
+        self.fields["note"].help_text = ""
+
+    def clean_modo(self):
+        modi = modi_prelievo(self.user)
+        modo = self.cleaned_data["modo"] or (modi[0][0] if len(modi) == 1 else "")
+        if modo not in dict(modi_prelievo(self.user)):
+            raise forms.ValidationError("Non puoi prendere materiale in questo modo.")
+        return modo
+
+    def clean(self):
+        dati = super().clean()
+        if "volontario" not in self.fields or not dati.get("volontario"):
+            dati["volontario"] = self.proprio
+        if dati.get("modo") == "prestito" and dati["volontario"] is None:
+            raise forms.ValidationError(
+                "Il prestito va a nome di un volontario: il tuo utente non è "
+                "associato a nessuno."
+            )
+        dati["attivita"] = attivita_da_valore(dati.get("attivita", ""))
+        return dati
+
+
+class RientroPrestitoForm(forms.Form):
+    rientrati = forms.IntegerField(label="Rientrati", min_value=0)
+    persi = forms.IntegerField(
+        label="Non rientrati (persi, rotti)", min_value=0, initial=0
+    )
+    vano = VanoChoiceField(label="Dove li rimetti")
+    note = forms.CharField(max_length=200, required=False)
+
+    def __init__(self, prestito, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.prestito = prestito
+        self.fields["rientrati"].initial = prestito.quantita
+        self.fields["rientrati"].help_text = f"Fuori: {prestito.quantita}"
+        self.fields["vano"].initial = (
+            prestito.da_vano.token if prestito.da_vano else None
+        )
+
+    def clean(self):
+        dati = super().clean()
+        totale = (dati.get("rientrati") or 0) + (dati.get("persi") or 0)
+        if totale < 1:
+            raise forms.ValidationError("Indica quanti pezzi rientrano.")
+        if totale > self.prestito.quantita:
+            raise forms.ValidationError(f"Ne mancano solo {self.prestito.quantita}.")
+        if dati.get("persi") and not dati.get("note"):
+            self.add_error("note", "Spiega cosa è successo ai pezzi non rientrati.")
+        return dati
 
 
 class RettificaForm(_GiacenzaForm):
