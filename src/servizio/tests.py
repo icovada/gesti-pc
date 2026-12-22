@@ -1,9 +1,11 @@
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError
 from django.test import TestCase
+from django.urls import reverse
 from django.utils import timezone
 
 from volontario.models import Volontario
@@ -279,3 +281,52 @@ class ServizioOverlapTests(TestCase):
         with self.assertRaises(ValidationError) as ctx:
             self.servizio.full_clean()
         self.assertIn("data_ora_fine", ctx.exception.message_dict)
+
+
+class TimbraturaAdminDurataTests(TestCase):
+    def setUp(self):
+        self.client.force_login(
+            get_user_model().objects.create_superuser(
+                "admin", "admin@example.org", "pw"
+            )
+        )
+        volontario = Volontario.objects.create(
+            codice_fiscale="RSSMRA90A01H501W", nome="Mario", cognome="Rossi"
+        )
+        inizio = timezone.now() - timedelta(days=1)
+        self.breve, self.lunga, self.aperta = (
+            Timbratura.objects.create(
+                fkvolontario=volontario, clock_in=inizio, clock_out=fine
+            )
+            for fine in (
+                inizio + timedelta(minutes=5),
+                inizio + timedelta(hours=3),
+                None,
+            )
+        )
+        self.url = reverse("admin:servizio_timbratura_changelist")
+
+    def risultati(self, **params):
+        response = self.client.get(self.url, params)
+        self.assertEqual(response.status_code, 200)
+        return list(response.context["cl"].result_list)
+
+    def test_filtro_per_fascia_di_durata(self):
+        for valore, attese in [
+            ("lt10m", [self.breve]),
+            ("1h-4h", [self.lunga]),
+            ("gt12h", []),
+            ("aperta", [self.aperta]),
+        ]:
+            with self.subTest(valore):
+                self.assertEqual(self.risultati(durata=valore), attese)
+
+    def test_colonna_durata_ordinabile(self):
+        # Colonna 4 di list_display = durata; le timbrature aperte (NULL) vanno prima.
+        self.assertEqual(self.risultati(o="4"), [self.aperta, self.breve, self.lunga])
+
+    def test_durata_nella_pagina_di_modifica(self):
+        response = self.client.get(
+            reverse("admin:servizio_timbratura_change", args=[self.lunga.pk])
+        )
+        self.assertContains(response, "3h 0m")

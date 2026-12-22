@@ -1,5 +1,7 @@
+from datetime import timedelta
+
 from django.contrib import admin
-from django.db.models import Count
+from django.db.models import Count, DurationField, ExpressionWrapper, F
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html
@@ -122,6 +124,37 @@ class VolontarioServizioMapAdmin(admin.ModelAdmin):
         )
 
 
+class DurataFilter(admin.SimpleListFilter):
+    """Filtra le timbrature per durata (usa l'annotazione `durata` del queryset)."""
+
+    title = "durata"
+    parameter_name = "durata"
+
+    # (valore, etichetta, minimo incluso, massimo escluso)
+    FASCE = [
+        ("lt10m", "Meno di 10 minuti", None, timedelta(minutes=10)),
+        ("10m-1h", "Da 10 minuti a 1 ora", timedelta(minutes=10), timedelta(hours=1)),
+        ("1h-4h", "Da 1 a 4 ore", timedelta(hours=1), timedelta(hours=4)),
+        ("4h-12h", "Da 4 a 12 ore", timedelta(hours=4), timedelta(hours=12)),
+        ("gt12h", "12 ore o più", timedelta(hours=12), None),
+    ]
+
+    def lookups(self, request, model_admin):
+        return [(v, label) for v, label, _, _ in self.FASCE] + [("aperta", "In corso")]
+
+    def queryset(self, request, queryset):
+        if self.value() == "aperta":
+            return queryset.filter(clock_out__isnull=True)
+        for valore, _, minimo, massimo in self.FASCE:
+            if self.value() == valore:
+                if minimo is not None:
+                    queryset = queryset.filter(durata__gte=minimo)
+                if massimo is not None:
+                    queryset = queryset.filter(durata__lt=massimo)
+                return queryset
+        return queryset
+
+
 @admin.register(Timbratura)
 class TimbraturaAdmin(admin.ModelAdmin):
     list_display = [
@@ -137,6 +170,7 @@ class TimbraturaAdmin(admin.ModelAdmin):
     ]
     list_filter = [
         "clock_in",
+        DurataFilter,
         "inserita_manualmente",
         ("modificata_at", admin.EmptyFieldListFilter),
         "fkservizio",
@@ -152,15 +186,28 @@ class TimbraturaAdmin(admin.ModelAdmin):
     search_fields = ["fkvolontario__nome", "fkvolontario__cognome"]
     raw_id_fields = ["fkvolontario", "fkservizio", "fkscheduled_task"]
     date_hierarchy = "clock_in"
+    readonly_fields = ["duration_display"]
 
+    def get_queryset(self, request):
+        return (
+            super()
+            .get_queryset(request)
+            .annotate(
+                durata=ExpressionWrapper(
+                    F("clock_out") - F("clock_in"), output_field=DurationField()
+                )
+            )
+        )
+
+    @admin.display(description="Durata", ordering="durata")
     def duration_display(self, obj):
+        if obj._state.adding:
+            return "-"
         if obj.duration is None:
             return "In corso"
         hours = int(obj.duration // 60)
         minutes = int(obj.duration % 60)
         return f"{hours}h {minutes}m"
-
-    duration_display.short_description = "Durata"
 
 
 @admin.register(Incarico)
