@@ -22,6 +22,9 @@ pkgs.testers.runNixOSTest {
 
     environment.etc."gesti-pc.env".text = ''
       TELEGRAM_BOT_TOKEN=123:test
+      # Caratteri speciali per la shell: gesti-pc-manage non deve eseguire il file.
+      TELEGRAM_OIDC_CLIENT_SECRET=abc)d&e|f
+      VAPID_SUBJECT='mailto:pc@example.org'
     '';
   };
 
@@ -48,6 +51,12 @@ pkgs.testers.runNixOSTest {
     machine.succeed("gesti-pc-manage diffsettings | grep -F \"SITE_URL = 'https://machine'\"")
 
     machine.succeed("gesti-pc-manage check")
+    machine.succeed(
+      """gesti-pc-manage shell -c "import os; print(os.environ['TELEGRAM_OIDC_CLIENT_SECRET'])" | grep -Fx 'abc)d&e|f'"""
+    )
+    machine.succeed(
+      """gesti-pc-manage shell -c "import os; print(os.environ['VAPID_SUBJECT'])" | grep -Fx 'mailto:pc@example.org'"""
+    )
     machine.succeed(
       "DJANGO_SUPERUSER_PASSWORD=pw gesti-pc-manage createsuperuser --noinput --username admin --email admin@example.org"
     )

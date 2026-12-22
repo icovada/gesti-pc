@@ -72,9 +72,20 @@ let
     )}
     ${lib.optionalString (cfg.environmentFile != null) ''
       if [ -r ${lib.escapeShellArg cfg.environmentFile} ]; then
-        set -a
-        . ${lib.escapeShellArg cfg.environmentFile}
-        set +a
+        # Letto come righe KEY=valore (come l'EnvironmentFile di systemd), non come
+        # codice shell: i valori possono contenere ) & ; $ senza virgolette.
+        # Righe vuote e commenti (# o ;) ignorati; virgolette esterne tolte.
+        while IFS= read -r line || [ -n "$line" ]; do
+          line="''${line%$'\r'}"
+          [[ $line =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=[[:space:]]*(.*)$ ]] || continue
+          key="''${BASH_REMATCH[1]}"
+          val="''${BASH_REMATCH[2]}"
+          val="''${val%"''${val##*[![:space:]]}"}"
+          case "$val" in
+            \"*\" | \'*\') val="''${val:1:-1}" ;;
+          esac
+          export "$key=$val"
+        done < ${lib.escapeShellArg cfg.environmentFile}
       fi
     ''}
     cd ${stateDir}
