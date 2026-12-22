@@ -271,16 +271,6 @@ class MovimentoAdmin(admin.ModelAdmin):
     ]
     date_hierarchy = "created_at"
 
-    # Il registro non si modifica: le correzioni sono nuove rettifiche.
-    def has_add_permission(self, request):
-        return False
-
-    def has_change_permission(self, request, obj=None):
-        return False
-
-    def has_delete_permission(self, request, obj=None):
-        return False
-
 
 @admin.register(Prestito)
 class PrestitoAdmin(admin.ModelAdmin):
