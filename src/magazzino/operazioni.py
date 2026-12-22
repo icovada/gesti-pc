@@ -11,7 +11,15 @@ from django.utils import timezone
 from servizio.models import Incarico, ScheduledTask, Servizio
 from volontario.models import Volontario
 
-from .models import Articolo, Dotazione, Giacenza, Movimento, Prestito, Vano
+from .models import (
+    Articolo,
+    Dotazione,
+    Giacenza,
+    Movimento,
+    Oggetto,
+    Prestito,
+    Vano,
+)
 
 
 class OperazioneError(Exception):
@@ -39,9 +47,12 @@ def _aggiungi(
     matricola: str = "",
     scadenza: date | None = None,
 ) -> Giacenza:
-    """Somma alla riga identica nel vano, o ne crea una nuova."""
+    """Somma alla riga identica nel vano, o ne crea una nuova. Per un articolo
+    tracciato crea invece un `Oggetto` per pezzo (e restituisce la lista)."""
     if quantita < 1:
         raise OperazioneError("La quantità deve essere almeno 1.")
+    if articolo.tracciato:
+        return _crea_oggetti(articolo, vano, quantita, matricola)
     if matricola:
         if quantita != 1:
             raise OperazioneError("Un oggetto con matricola ha quantità 1.")
@@ -79,6 +90,22 @@ def _aggiungi(
     )
 
 
+def _crea_oggetti(
+    articolo: Articolo, vano: Vano | None, quantita: int, matricola: str = ""
+) -> list[Oggetto]:
+    if matricola:
+        if quantita != 1:
+            raise OperazioneError("Un oggetto con matricola ha quantità 1.")
+        if Oggetto.objects.filter(articolo=articolo, matricola=matricola).exists():
+            raise OperazioneError(f"La matricola {matricola} esiste già.")
+    return [
+        Oggetto.objects.create(
+            articolo=articolo, matricola=matricola, vano=vano, posto=vano
+        )
+        for _ in range(quantita)
+    ]
+
+
 def _togli(riga: Giacenza, quantita: int) -> None:
     if quantita < 1:
         raise OperazioneError("La quantità deve essere almeno 1.")
@@ -110,6 +137,7 @@ def carica(
         articolo, vano, quantita, taglia=taglia, matricola=matricola, scadenza=scadenza
     )
     Movimento.objects.create(
+        oggetto=riga[0] if isinstance(riga, list) and len(riga) == 1 else None,
         tipo=Movimento.Tipo.RESO if reso else Movimento.Tipo.CARICO,
         articolo=articolo,
         taglia=taglia,
@@ -323,11 +351,9 @@ def presta(
         quantita_iniziale=quantita,
         da_vano=da_vano,
         volontario=volontario,
-        servizio=attivita if isinstance(attivita, Servizio) else None,
-        task=attivita if isinstance(attivita, ScheduledTask) else None,
-        incarico=attivita if isinstance(attivita, Incarico) else None,
         utente=utente,
         note=note,
+        **_split_attivita(attivita),
     )
     Movimento.objects.create(
         tipo=Movimento.Tipo.PRESTITO,
@@ -353,6 +379,7 @@ def rientra(
     *,
     persi: int = 0,
     note: str = "",
+    problema: str = "",
 ) -> Prestito:
     """Rientro (anche parziale) di un prestito: `rientrati` tornano nel vano,
     `persi` si chiudono come non rientrati. Quando non manca più nulla il
@@ -376,15 +403,22 @@ def rientra(
         "utente": utente,
         "prestito": prestito,
     }
+    oggetto = prestito.oggetto
+    if oggetto is not None:
+        comuni["oggetto"] = oggetto
     if rientrati:
-        _aggiungi(
-            prestito.articolo,
-            vano,
-            rientrati,
-            taglia=prestito.taglia,
-            matricola=prestito.matricola,
-            scadenza=prestito.scadenza,
-        )
+        if oggetto is not None:
+            oggetto.vano = vano
+            oggetto.save(update_fields=["vano"])
+        else:
+            _aggiungi(
+                prestito.articolo,
+                vano,
+                rientrati,
+                taglia=prestito.taglia,
+                matricola=prestito.matricola,
+                scadenza=prestito.scadenza,
+            )
         Movimento.objects.create(
             tipo=Movimento.Tipo.RIENTRO,
             quantita=rientrati,
@@ -392,6 +426,10 @@ def rientra(
             note=note,
             **comuni,
         )
+        if oggetto is not None and (
+            problema or prestito.articolo.manutenzione_dopo_uso
+        ):
+            segnala(oggetto, utente, problema, dopo_uso=not problema)
     if persi:
         Movimento.objects.create(
             tipo=Movimento.Tipo.PERSO,
@@ -399,6 +437,11 @@ def rientra(
             note=note or "Non rientrato",
             **comuni,
         )
+        if oggetto is not None:
+            oggetto.stato = Oggetto.Stato.FUORI_USO
+            oggetto.nota_stato = f"Non rientrato: {note}" if note else "Non rientrato"
+            oggetto.avviso_stato_at = None
+            oggetto.save(update_fields=["stato", "nota_stato", "avviso_stato_at"])
     prestito.quantita -= rientrati + persi
     campi = ["quantita"]
     if not prestito.quantita:
@@ -406,3 +449,182 @@ def rientra(
         campi.append("chiuso_at")
     prestito.save(update_fields=campi)
     return prestito
+
+
+# --- Oggetti tracciati -------------------------------------------------------------
+
+
+def _split_attivita(attivita) -> dict:
+    return {
+        "servizio": attivita if isinstance(attivita, Servizio) else None,
+        "task": attivita if isinstance(attivita, ScheduledTask) else None,
+        "incarico": attivita if isinstance(attivita, Incarico) else None,
+    }
+
+
+def _blocca_oggetto(oggetto: Oggetto) -> Oggetto:
+    return (
+        Oggetto.objects.select_for_update()
+        .select_related("articolo", "vano")
+        .get(pk=oggetto.pk)
+    )
+
+
+@transaction.atomic
+def presta_oggetto(
+    oggetto: Oggetto,
+    volontario: Volontario,
+    utente,
+    *,
+    attivita=None,
+    note: str = "",
+) -> Prestito:
+    oggetto = _blocca_oggetto(oggetto)
+    aperto = oggetto.prestito_aperto()
+    if aperto:
+        chi = f"{aperto.volontario.nome} {aperto.volontario.cognome}"
+        raise OperazioneError(f"È già in prestito a {chi}.")
+    if oggetto.stato == Oggetto.Stato.FUORI_USO:
+        raise OperazioneError(f"{oggetto.nome} è fuori uso.")
+    da_vano = oggetto.vano
+    oggetto.vano = None
+    oggetto.save(update_fields=["vano"])
+    prestito = Prestito.objects.create(
+        articolo=oggetto.articolo,
+        oggetto=oggetto,
+        matricola=oggetto.matricola,
+        quantita=1,
+        quantita_iniziale=1,
+        da_vano=da_vano,
+        volontario=volontario,
+        utente=utente,
+        note=note,
+        **_split_attivita(attivita),
+    )
+    Movimento.objects.create(
+        tipo=Movimento.Tipo.PRESTITO,
+        articolo=oggetto.articolo,
+        oggetto=oggetto,
+        matricola=oggetto.matricola,
+        quantita=1,
+        da_vano=da_vano,
+        volontario=volontario,
+        utente=utente,
+        prestito=prestito,
+        note=note,
+    )
+    return prestito
+
+
+@transaction.atomic
+def riponi_oggetto(
+    oggetto: Oggetto, vano: Vano, utente, *, problema: str = "", note: str = ""
+) -> str:
+    """«Mettilo qui»: chiude il prestito aperto (rientro), oppure sposta o colloca
+    l'oggetto nel vano. Restituisce il tipo di operazione fatta."""
+    oggetto = _blocca_oggetto(oggetto)
+    prestito = oggetto.prestito_aperto()
+    if prestito is not None:
+        rientra(prestito, 1, vano, utente, note=note, problema=problema)
+        oggetto.refresh_from_db()
+        if oggetto.posto_id is None:
+            oggetto.posto = vano
+            oggetto.save(update_fields=["posto"])
+        return Movimento.Tipo.RIENTRO
+    if oggetto.vano_id == vano.pk:
+        raise OperazioneError(f"{oggetto.nome} è già in {vano.etichetta}.")
+    Movimento.objects.create(
+        tipo=Movimento.Tipo.SPOSTAMENTO,
+        articolo=oggetto.articolo,
+        oggetto=oggetto,
+        matricola=oggetto.matricola,
+        quantita=1,
+        da_vano=oggetto.vano,
+        a_vano=vano,
+        utente=utente,
+        note=note,
+    )
+    oggetto.vano = vano
+    campi = ["vano"]
+    if oggetto.posto_id is None:
+        oggetto.posto = vano  # il primo posto in cui finisce diventa il suo
+        campi.append("posto")
+    oggetto.save(update_fields=campi)
+    if problema:
+        segnala(oggetto, utente, problema)
+    return Movimento.Tipo.SPOSTAMENTO
+
+
+@transaction.atomic
+def segnala(
+    oggetto: Oggetto,
+    utente,
+    nota: str = "",
+    *,
+    fuori_uso: bool = False,
+    dopo_uso: bool = False,
+) -> None:
+    """L'oggetto va sistemato (o non si può più usare). `dopo_uso`: segnalazione
+    automatica al rientro: valgono le istruzioni dell'articolo."""
+    oggetto = _blocca_oggetto(oggetto)
+    oggetto.stato = Oggetto.Stato.FUORI_USO if fuori_uso else Oggetto.Stato.DA_SISTEMARE
+    oggetto.nota_stato = nota
+    oggetto.avviso_stato_at = None
+    oggetto.save(update_fields=["stato", "nota_stato", "avviso_stato_at"])
+    Movimento.objects.create(
+        tipo=Movimento.Tipo.SEGNALAZIONE,
+        articolo=oggetto.articolo,
+        oggetto=oggetto,
+        matricola=oggetto.matricola,
+        quantita=1,
+        da_vano=oggetto.vano,
+        volontario=getattr(utente, "volontario", None),
+        utente=utente,
+        note=(nota or ("Manutenzione dopo l'uso" if dopo_uso else ""))[:200],
+    )
+
+
+@transaction.atomic
+def registra_manutenzione(
+    oggetto: Oggetto, utente, *, note: str = "", fuori_uso: bool = False
+) -> None:
+    """Fatto (rifornito, affilato…): l'oggetto torna pronto, o resta fuori uso."""
+    oggetto = _blocca_oggetto(oggetto)
+    oggetto.stato = Oggetto.Stato.FUORI_USO if fuori_uso else Oggetto.Stato.PRONTO
+    oggetto.nota_stato = note if fuori_uso else ""
+    oggetto.avviso_stato_at = None
+    oggetto.save(update_fields=["stato", "nota_stato", "avviso_stato_at"])
+    Movimento.objects.create(
+        tipo=Movimento.Tipo.MANUTENZIONE,
+        articolo=oggetto.articolo,
+        oggetto=oggetto,
+        matricola=oggetto.matricola,
+        quantita=1,
+        da_vano=oggetto.vano,
+        volontario=getattr(utente, "volontario", None),
+        utente=utente,
+        note=note,
+    )
+
+
+@transaction.atomic
+def traccia_articolo(articolo: Articolo) -> int:
+    """Rende un articolo tracciato: ogni pezzo in giacenza diventa un Oggetto nel
+    suo vano (che diventa anche il suo posto). Restituisce quanti ne ha creati."""
+    articolo = Articolo.objects.select_for_update().get(pk=articolo.pk)
+    if articolo.tracciato:
+        return 0
+    articolo.tracciato = True
+    articolo.save(update_fields=["tracciato"])
+    creati = 0
+    for riga in Giacenza.objects.filter(articolo=articolo):
+        for _ in range(riga.quantita):
+            Oggetto.objects.create(
+                articolo=articolo,
+                matricola=riga.matricola,
+                vano=riga.vano,
+                posto=riga.vano,
+            )
+            creati += 1
+        riga.delete()
+    return creati

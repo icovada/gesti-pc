@@ -343,3 +343,100 @@ class MobileForm(forms.ModelForm):
             "righe",
             "colonne",
         ]
+
+
+# --- Oggetti tracciati -------------------------------------------------------------
+
+
+class PrendiOggettoForm(forms.Form):
+    volontario = VolontarioChoiceField(
+        label="Per chi", required=False, empty_label="— io —"
+    )
+    attivita = forms.ChoiceField(label="Per cosa", required=False)
+    consapevole = forms.BooleanField(label="Lo prendo lo stesso", required=False)
+    note = forms.CharField(max_length=200, required=False)
+
+    def __init__(self, oggetto, user, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.oggetto = oggetto
+        self.user = user
+        self.proprio = getattr(user, "volontario", None)
+        if not user.has_perm(PERM_PRESTA_AD_ALTRI):
+            del self.fields["volontario"]
+        self.fields["attivita"].choices = attivita_selezionabili()
+        in_corso = servizio_in_corso()
+        if in_corso:
+            self.fields["attivita"].initial = f"servizio:{in_corso.pk}"
+        if oggetto.pronto:
+            del self.fields["consapevole"]
+        else:
+            self.fields[
+                "consapevole"
+            ].help_text = (
+                f"È da sistemare: {oggetto.cosa_fare or 'vedi la segnalazione'}"
+            )
+
+    def clean(self):
+        dati = super().clean()
+        if "consapevole" in self.fields and not dati.get("consapevole"):
+            raise forms.ValidationError(
+                "L'oggetto è da sistemare: spunta «Lo prendo lo stesso» per prenderlo."
+            )
+        if "volontario" not in self.fields or not dati.get("volontario"):
+            dati["volontario"] = self.proprio
+        if dati["volontario"] is None:
+            raise forms.ValidationError(
+                "Il prestito va a nome di un volontario: il tuo utente non è "
+                "associato a nessuno."
+            )
+        dati["attivita"] = attivita_da_valore(dati.get("attivita", ""))
+        return dati
+
+
+class RiponiForm(forms.Form):
+    vano = VanoChoiceField(label="Dove lo metti", required=True, empty_label=None)
+    problema = forms.CharField(
+        label="C'è qualcosa da sistemare?",
+        max_length=200,
+        required=False,
+        help_text="Lascia vuoto se è tutto a posto.",
+    )
+    note = forms.CharField(max_length=200, required=False)
+
+    def __init__(self, oggetto, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        posto = oggetto.posto or oggetto.vano
+        if posto:
+            self.fields["vano"].initial = posto.token
+        if oggetto.articolo.manutenzione_dopo_uso and oggetto.prestito_aperto():
+            self.fields["problema"].help_text = (
+                "Al rientro risulterà comunque da sistemare: "
+                f"{oggetto.articolo.istruzioni_manutenzione or 'manutenzione dopo l’uso'}."
+            )
+
+
+class SegnalaForm(forms.Form):
+    nota = forms.CharField(
+        label="Cosa c'è da sistemare",
+        max_length=200,
+        help_text="Es. «lama scheggiata».",
+    )
+    fuori_uso = forms.BooleanField(label="Non si può usare (fuori uso)", required=False)
+
+
+class ManutenzioneForm(forms.Form):
+    note = forms.CharField(
+        label="Cosa hai fatto",
+        max_length=200,
+        required=False,
+        help_text="Es. «rifornito, lame affilate».",
+    )
+    fuori_uso = forms.BooleanField(
+        label="Non si può riparare: resta fuori uso", required=False
+    )
+
+    def clean(self):
+        dati = super().clean()
+        if dati.get("fuori_uso") and not dati.get("note"):
+            self.add_error("note", "Spiega perché resta fuori uso.")
+        return dati

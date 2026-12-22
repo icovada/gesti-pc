@@ -142,3 +142,24 @@
 .form .scelte label:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .form .scelte input { width: 18px; height: 18px; margin: 0; padding: 0; accent-color: var(--accent); flex: none; }
 .form .scelte > div { margin: 0; }
+
+/* Oggetti tracciati */
+:root { --stato-da-sistemare: #d9a400; }
+.badge.stato-da_sistemare { background: color-mix(in srgb, var(--stato-da-sistemare) 22%, transparent); color: color-mix(in srgb, var(--stato-da-sistemare) 70%, var(--text)); }
+.badge.stato-fuori_uso { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger); }
+.badge.stato-pronto { background: color-mix(in srgb, var(--series-3) 18%, transparent); color: var(--series-3); }
+.sw.stato-manutenzione { background: var(--stato-da-sistemare); }
+.avviso-stato { border-color: var(--stato-da-sistemare); }
+.dove-sta .dove { font-size: 17px; }
+.azione-principale { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.azione-principale:empty { display: none; }
+.azione-principale form { margin: 0; }
+.azione-principale > .btn.secondary { text-align: center; }
+.list li.assente { opacity: 0.7; }
+.metti-qui { display: flex; gap: 8px; flex-wrap: wrap; }
+.metti-qui input {
+  flex: 1; min-width: 140px; font: inherit; color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; text-transform: uppercase;
+}
+.nowrap { white-space: nowrap; }
+.btn[hidden] { display: none; }

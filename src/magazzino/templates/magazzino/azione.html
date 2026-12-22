@@ -3,10 +3,12 @@
 {% block title %}{{ titolo }} — Magazzino{% endblock %}
 {% block head %}<link rel="stylesheet" href="{% static 'magazzino/magazzino.css' %}">{% endblock %}
 {% block body_attrs %}{% url 'magazzino:indice' as indice %} data-back="{{ indietro|default:indice }}"{% endblock %}
+{% block scripts %}<script src="{% static 'magazzino/scansiona.js' %}"></script>{% endblock %}
 {% block content %}
 <div class="narrow">
 <h1>{{ titolo }}</h1>
 {% if giacenza %}<p class="lead">{{ giacenza.descrizione }} · {{ giacenza.dove }}</p>{% endif %}
+{% if oggetto %}<p class="lead">{{ oggetto.nome }}{% if oggetto.vano %} · {{ oggetto.vano.etichetta }}{% endif %}</p>{% endif %}
 {% if prestito %}<p class="lead">{{ prestito.descrizione }} · {{ prestito.volontario.nome }} {{ prestito.volontario.cognome }} · uscito il {{ prestito.created_at|date:"d/m/Y" }}{% if prestito.attivita %} per {{ prestito.attivita }}{% endif %}</p>{% endif %}
 <form method="post" class="card form" novalidate>
     {% csrf_token %}

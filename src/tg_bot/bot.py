@@ -464,13 +464,12 @@ async def dove(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     righe, totale = await sync_to_async(magazzino_avvisi.cerca)(testo)
     fuori = await sync_to_async(magazzino_avvisi.cerca_fuori)(testo)
-    vani = magazzino_avvisi.vani_distinti(righe)[:5]
+    oggetti = await sync_to_async(magazzino_avvisi.cerca_oggetti)(testo)
     # I pulsanti Mini App funzionano solo in chat privata e con HTTPS.
     mini_app = update.effective_chat.type == "private" and get_webapp_url() is not None
     pulsanti = []
-    for vano in vani:
-        url = magazzino_avvisi.url_completo(vano.get_absolute_url())
-        etichetta = f"📍 {vano.etichetta}"
+    for etichetta, path in magazzino_avvisi.pulsanti_dove(righe, oggetti):
+        url = magazzino_avvisi.url_completo(path)
         if mini_app:
             pulsanti.append(
                 [InlineKeyboardButton(etichetta, web_app=WebAppInfo(url=url))]
@@ -478,7 +477,7 @@ async def dove(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         else:
             pulsanti.append([InlineKeyboardButton(etichetta, url=url)])
     await update.message.reply_text(
-        magazzino_avvisi.testo_dove(testo, righe, totale, fuori),
+        magazzino_avvisi.testo_dove(testo, righe, totale, fuori, oggetti),
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(pulsanti) if pulsanti else None,
         link_preview_options=LinkPreviewOptions(is_disabled=True),

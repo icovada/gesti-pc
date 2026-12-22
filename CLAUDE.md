@@ -123,8 +123,18 @@ src/
   matricola/scadenza to recreate it. `Articolo.da_restituire` makes "Prendi" default to loan.
   Taking items needs `add_prestito` (loan to yourself) or `movimenta` (consume); lending to
   someone else needs `presta_ad_altri`. The **Magazziniere** group (created by migration 0005)
-  has movimenta + add/change_prestito + presta_ad_altri. A loan is returned by its borrower or
-  by anyone with movimenta / presta_ad_altri
+  has movimenta + add/change_prestito + presta_ad_altri + manutieni. A loan is returned by its
+  borrower or by anyone with movimenta / presta_ad_altri
+- `Oggetto` — one physical item of an `Articolo` with `tracciato=True` (hedge trimmer,
+  generator): own QR `token` (same 8-char namespace and `/M/<TOKEN>` route as `Vano` —
+  `vano_qr` resolves both), `posto` (usual cell), `vano` (current cell; null = on loan or to be
+  placed), `stato` pronto / da_sistemare / fuori_uso + `nota_stato`. Tracked articles have no
+  `Giacenza`: `_aggiungi()` creates Oggetti instead; the admin action "Traccia singolarmente"
+  (`operazioni.traccia_articolo`) converts existing stock. Ops: `presta_oggetto`,
+  `riponi_oggetto` (closes the open loan, or moves; first cell becomes its `posto`), `segnala`,
+  `registra_manutenzione` (perm `magazzino.manutieni`). `Articolo.manutenzione_dopo_uso` +
+  `istruzioni_manutenzione`: every return marks the item da_sistemare. Taking an item that is not
+  ready needs an explicit confirmation; fuori_uso items can't be lent
 
 Side effects (e.g. sending/updating polls when a `Servizio` is created or changed) are
 wired through Django **signals** — see `src/servizio/signals.py`.
@@ -154,8 +164,9 @@ task volunteers).
 minute, `Servizio.sondaggi_da_inviare()`), service reminders (~30 min before, with clock-in button),
 close expired polls, scheduled-task reminders (48h before), clock-out reminders (at end
 time), equipment reminders (day before, 8 PM), weekly summary (Monday 9 AM Rome),
-warehouse alerts (`send_magazzino_alerts`, 8 AM Rome: expiring/expired giacenze and articoli
-under `scorta_minima`, private message to linked users with `magazzino.movimenta`; de-duplicated
+warehouse alerts (`send_magazzino_alerts`, 8 AM Rome: Oggetti da sistemare / fuori uso,
+expiring/expired giacenze and articoli
+under `scorta_minima`, private message to linked users with `magazzino.movimenta` or `manutieni`; de-duplicated
 via `Giacenza.avviso_scadenza*` and `Articolo.avviso_scorta_at`; also loans open longer than
 `MAGAZZINO_PRESTITO_GIORNI`, once each), loan reminders (`send_prestiti_reminders`, every 5 min:
 borrowers whose servizio ended or task is due/completed, once per loan),
@@ -237,7 +248,11 @@ requires the `servizio.view_report_ore` permission; Chart.js charts, per-volunte
   add / drag (10 cm snap) / rotate / resize / delete mobili via JSON endpoints that re-run
   `Mobile.clean()`. `prestiti/` lists open loans (`?miei=1`), `prestiti/<pk>/rientro/`
   returns them; your open loans also show on `/app/` and in the profile's `dotazioni`. Inside
-  Telegram a 📷 button (`scansiona.js`, `showScanQrPopup`) scans a vano label.
+  Telegram a 📷 button (`scansiona.js`, `showScanQrPopup`) scans a label. `oggetto/<token>/`
+  is the item page (one big contextual button: "Prendilo" / "Rimettilo in <posto>"), actions at
+  `oggetto/<token>/<prendi|riponi|segnala|manutenzione>/`; `vano/<token>/metti/` puts the item
+  with the posted code in that cell ("Metti qui": typed code, or continuous scanning in Telegram,
+  JSON with `Accept: application/json`). `etichette/` also takes `?oggetti=` (needs movimenta).
   `etichette/?mobili=<pk,…>` is the A4 QR label sheet (also an admin action).
   Deep links: `locale/<pk>/#vano=<TOKEN>`, `?cerca=<testo>`.
 - Clock-in/out logic shared with the app lives in `servizio/timbrature.py`. A clock-in made

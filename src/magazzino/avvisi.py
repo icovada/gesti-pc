@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from tg_bot.models import TelegramUser
 
-from .models import Articolo, Giacenza, Prestito, articoli_sotto_scorta
+from .models import Articolo, Giacenza, Oggetto, Prestito, articoli_sotto_scorta
 
 LIMITE_RISULTATI = 10
 
@@ -57,6 +57,36 @@ def cerca_fuori(testo: str) -> list[Prestito]:
     )
 
 
+def cerca_oggetti(testo: str) -> list[Oggetto]:
+    testo = testo.strip()
+    return list(
+        Oggetto.objects.filter(
+            Q(articolo__nome__icontains=testo)
+            | Q(articolo__categoria__nome__icontains=testo)
+            | Q(matricola__icontains=testo)
+            | Q(token__iexact=testo)
+        )
+        .select_related("articolo", "vano__mobile__locale")
+        .prefetch_related("prestiti__volontario")[:LIMITE_RISULTATI]
+    )
+
+
+def riga_oggetto(o: Oggetto) -> str:
+    if o.vano_id:
+        dove = f"{o.vano.mobile.locale.nome} › {o.vano.etichetta}"
+    else:
+        aperti = [p for p in o.prestiti.all() if p.chiuso_at is None]
+        if aperti:
+            v = aperti[0].volontario
+            dove = (
+                f"in prestito a {v.nome} {v.cognome} dal {aperti[0].created_at:%d/%m}"
+            )
+        else:
+            dove = "da collocare"
+    stato = "" if o.pronto else f" ⚠️ {o.get_stato_display().lower()}"
+    return f"• <b>{escape(o.nome)}</b> — {escape(dove)}{stato}"
+
+
 def riga_fuori(p: Prestito) -> str:
     chi = f"{p.volontario.nome} {p.volontario.cognome}"
     return (
@@ -66,11 +96,18 @@ def riga_fuori(p: Prestito) -> str:
 
 
 def testo_dove(
-    testo: str, righe: list[Giacenza], totale: int, fuori: list[Prestito] = ()
+    testo: str,
+    righe: list[Giacenza],
+    totale: int,
+    fuori: list[Prestito] = (),
+    oggetti: list[Oggetto] = (),
 ) -> str:
-    if not righe and not fuori:
+    # I prestiti di oggetti tracciati compaiono già tra gli oggetti.
+    fuori = [p for p in fuori if not p.oggetto_id]
+    if not righe and not fuori and not oggetti:
         return f"🔍 Nessun materiale trovato per «{escape(testo)}»."
     parti = [f"🔍 <b>{escape(testo)}</b>\n"]
+    parti += [riga_oggetto(o) for o in oggetti]
     parti += [riga_dove(g) for g in righe]
     if totale > len(righe):
         parti.append(f"…e altri {totale - len(righe)}: cerca nell'app.")
@@ -90,6 +127,15 @@ def vani_distinti(righe: list[Giacenza]) -> list:
     return vani
 
 
+def pulsanti_dove(righe: list[Giacenza], oggetti: list[Oggetto], massimo=5):
+    """(testo, path) dei pulsanti della risposta a /dove: prima gli oggetti, poi i vani."""
+    pulsanti = [(f"🏷️ {o.nome}", o.get_absolute_url()) for o in oggetti]
+    pulsanti += [
+        (f"📍 {v.etichetta}", v.get_absolute_url()) for v in vani_distinti(righe)
+    ]
+    return pulsanti[:massimo]
+
+
 # --- Avvisi giornalieri ---------------------------------------------------------
 
 
@@ -100,15 +146,16 @@ class Avvisi:
     scadenze: list[tuple[str, str]] = field(default_factory=list)  # (pk, stato)
     scorte: list[str] = field(default_factory=list)  # pk degli articoli
     ritardi: list[str] = field(default_factory=list)  # pk dei prestiti
+    da_sistemare: list[str] = field(default_factory=list)  # pk degli oggetti
 
 
 def destinatari() -> list[int]:
     """Telegram ID di chi può movimentare il magazzino (gruppi, permessi o superuser)."""
+    utenti_attivi = get_user_model().objects
     utenti = (
-        get_user_model()
-        .objects.with_perm("magazzino.movimenta", include_superusers=True)
-        .filter(is_active=True)
-    )
+        utenti_attivi.with_perm("magazzino.movimenta", include_superusers=True)
+        | utenti_attivi.with_perm("magazzino.manutieni", include_superusers=True)
+    ).filter(is_active=True)
     return list(
         TelegramUser.objects.filter(
             volontario__user__in=utenti, volontario__attivo=True
@@ -172,7 +219,21 @@ def prepara_avvisi(oggi: date | None = None) -> Avvisi:
         avvisi.ritardi.append(p.pk)
         righe_ritardo.append(riga_fuori(p))
 
+    righe_sistemare = []
+    for o in (
+        Oggetto.objects.exclude(stato=Oggetto.Stato.PRONTO)
+        .filter(avviso_stato_at__isnull=True)
+        .select_related("articolo", "vano__mobile")
+        .order_by("articolo__nome")
+    ):
+        avvisi.da_sistemare.append(o.pk)
+        cosa = o.cosa_fare or "vedi la segnalazione"
+        stato = "fuori uso" if o.stato == Oggetto.Stato.FUORI_USO else "da sistemare"
+        righe_sistemare.append(f"• <b>{escape(o.nome)}</b> ({stato}): {escape(cosa)}")
+
     parti = []
+    if righe_sistemare:
+        parti.append("🔧 <b>Da sistemare</b>\n" + "\n".join(righe_sistemare))
     if righe_scadenza:
         parti.append("⏳ <b>Materiale in scadenza</b>\n" + "\n".join(righe_scadenza))
     if righe_scorta:
@@ -201,6 +262,9 @@ def segna_inviati(avvisi: Avvisi) -> None:
     )
     Prestito.objects.filter(pk__in=avvisi.ritardi).update(
         avviso_ritardo_at=timezone.now()
+    )
+    Oggetto.objects.filter(pk__in=avvisi.da_sistemare).update(
+        avviso_stato_at=timezone.now()
     )
 
 

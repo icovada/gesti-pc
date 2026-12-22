@@ -1,9 +1,10 @@
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.db.models import Count, Sum
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.html import format_html
 
+from . import operazioni
 from .models import (
     Articolo,
     Categoria,
@@ -12,6 +13,7 @@ from .models import (
     Locale,
     Mobile,
     Movimento,
+    Oggetto,
     Prestito,
     RequisitoServizioType,
     TipoDotazione,
@@ -178,9 +180,11 @@ class ArticoloAdmin(admin.ModelAdmin):
         "scorta_minima",
         "tipo_dotazione",
     ]
+    actions = ["traccia"]
     list_filter = [
         "categoria",
         "da_restituire",
+        "tracciato",
         ("tipo_dotazione", admin.EmptyFieldListFilter),
     ]
     search_fields = ["nome", "descrizione", "categoria__nome"]
@@ -197,7 +201,20 @@ class ArticoloAdmin(admin.ModelAdmin):
 
     @admin.display(description="Quantità", ordering="quantita_tot")
     def totale(self, obj):
+        if obj.tracciato:
+            return obj.oggetti.count()
         return obj.quantita_tot or 0
+
+    @admin.action(
+        description="Traccia singolarmente (ogni pezzo diventa un oggetto con QR)"
+    )
+    def traccia(self, request, queryset):
+        totale = sum(operazioni.traccia_articolo(a) for a in queryset)
+        self.message_user(
+            request,
+            f"Creati {totale} oggetti: stampa le loro etichette dall'elenco Oggetti.",
+            messages.SUCCESS,
+        )
 
 
 @admin.register(Vano)
@@ -292,3 +309,52 @@ class PrestitoAdmin(admin.ModelAdmin):
     @admin.display(description="Per")
     def attivita(self, obj):
         return obj.attivita or ""
+
+
+@admin.register(Oggetto)
+class OggettoAdmin(admin.ModelAdmin):
+    list_display = ["nome", "token", "stato", "dove", "posto", "data_acquisto"]
+    list_filter = ["stato", "articolo", "posto__mobile__locale"]
+    search_fields = ["token", "matricola", "articolo__nome"]
+    list_select_related = ["articolo", "vano__mobile__locale", "posto__mobile__locale"]
+    autocomplete_fields = ["articolo", "posto"]
+    readonly_fields = ["token", "vano", "stato", "link"]
+    fields = [
+        "articolo",
+        "matricola",
+        "token",
+        "link",
+        "posto",
+        "vano",
+        "stato",
+        "nota_stato",
+        "data_acquisto",
+        "note",
+    ]
+    actions = ["stampa_etichette"]
+
+    @admin.display(description="Dove")
+    def dove(self, obj):
+        if obj.vano_id:
+            return str(obj.vano)
+        prestito = obj.prestito_aperto()
+        if prestito:
+            return f"In prestito a {prestito.volontario.nome} {prestito.volontario.cognome}"
+        return "Da collocare"
+
+    @admin.display(description="Pagina")
+    def link(self, obj):
+        if obj.pk is None:
+            return "-"
+        return format_html('<a href="{}">Apri nell\'app</a>', obj.get_absolute_url())
+
+    @admin.action(description="Stampa le etichette QR")
+    def stampa_etichette(self, request, queryset):
+        ids = ",".join(str(pk) for pk in queryset.values_list("pk", flat=True))
+        return redirect(f"{reverse('magazzino:etichette')}?oggetti={ids}")
+
+    def save_model(self, request, obj, form, change):
+        # Un oggetto nuovo creato dall'admin parte dal suo posto.
+        if not change and obj.vano_id is None:
+            obj.vano = obj.posto
+        super().save_model(request, obj, form, change)

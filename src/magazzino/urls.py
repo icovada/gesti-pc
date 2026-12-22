@@ -30,6 +30,13 @@ urlpatterns = [
         name="mobile_elimina",
     ),
     path("vano/<str:token>/", views.vano_pagina, name="vano"),
+    path("vano/<str:token>/metti/", views.vano_metti, name="vano_metti"),
+    path("oggetto/<str:token>/", views.oggetto_pagina, name="oggetto"),
+    path(
+        "oggetto/<str:token>/<slug:azione>/",
+        views.oggetto_azione,
+        name="oggetto_azione",
+    ),
     path(
         "giacenza/<uuid:pk>/<slug:azione>/",
         views.giacenza_azione,

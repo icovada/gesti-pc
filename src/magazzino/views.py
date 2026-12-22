@@ -21,6 +21,7 @@ from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_POST
 
 from gesti_pc.tokens import normalizza_token
+from servizio.timbrature import servizio_in_corso
 from webapp.views import permission_required, webapp_view
 
 from . import operazioni
@@ -29,11 +30,15 @@ from .forms import (
     CaricoForm,
     ConsegnaForm,
     LocaleForm,
+    ManutenzioneForm,
     MobileForm,
     PrendiForm,
+    PrendiOggettoForm,
     RettificaForm,
     RientroForm,
     RientroPrestitoForm,
+    RiponiForm,
+    SegnalaForm,
     SpostaForm,
     modi_prelievo,
 )
@@ -43,6 +48,7 @@ from .models import (
     Locale,
     Mobile,
     Movimento,
+    Oggetto,
     Prestito,
     Vano,
     articoli_sotto_scorta,
@@ -87,7 +93,14 @@ def _dopo(vano: Vano | None):
 def indice(request):
     q = request.GET.get("q", "").strip()
     risultati = None
+    oggetti_trovati = []
     if q:
+        oggetti_trovati = Oggetto.objects.filter(
+            Q(articolo__nome__icontains=q)
+            | Q(articolo__categoria__nome__icontains=q)
+            | Q(matricola__icontains=q)
+            | Q(token__iexact=q)
+        ).select_related("articolo", "vano__mobile__locale")[:50]
         risultati = (
             Giacenza.objects.cerca(q)
             .select_related("articolo", "vano__mobile__locale")
@@ -109,6 +122,10 @@ def indice(request):
         {
             "q": q,
             "risultati": risultati,
+            "oggetti_trovati": oggetti_trovati,
+            "da_sistemare": Oggetto.objects.exclude(stato=Oggetto.Stato.PRONTO)
+            .select_related("articolo")
+            .order_by("stato", "articolo__nome"),
             "locali": locali,
             "da_collocare": Giacenza.objects.filter(vano__isnull=True).select_related(
                 "articolo"
@@ -138,17 +155,63 @@ def locale_3d(request, pk):
     )
 
 
-def _stato_vano(giacenze, sotto_scorta: set, oggi: date) -> str:
-    if not giacenze:
+def _stato_vano(giacenze, oggetti, sotto_scorta: set, oggi: date) -> str:
+    """Il colore del vano nel 3D: la condizione più urgente vince."""
+    if not giacenze and not oggetti:
         return "vuoto"
     stati = {g.stato_scadenza(oggi) for g in giacenze}
     if Giacenza.Avviso.SCADUTO in stati:
         return "scaduto"
+    if any(not o.pronto for o in oggetti):
+        return "manutenzione"
     if Giacenza.Avviso.PREAVVISO in stati:
         return "scadenza"
     if any(g.articolo_id in sotto_scorta for g in giacenze):
         return "scorta"
     return "pieno"
+
+
+def _cerca(*parti) -> str:
+    """Testo in cui cercare dal 3D (minuscolo)."""
+    return " ".join(p for p in parti if p).lower()
+
+
+def _dati_vano(v: Vano, sotto_scorta: set, oggi: date) -> dict:
+    giacenze = list(v.giacenze.all())
+    oggetti = list(v.oggetti.all())
+    contenuto = [
+        {
+            "testo": g.descrizione,
+            "cerca": _cerca(
+                g.articolo.nome,
+                g.articolo.categoria.nome if g.articolo.categoria else "",
+                g.matricola,
+                g.taglia,
+            ),
+        }
+        for g in giacenze
+    ] + [
+        {
+            "testo": o.nome
+            + ("" if o.pronto else f" ({o.get_stato_display().lower()})"),
+            "cerca": _cerca(
+                o.articolo.nome,
+                o.articolo.categoria.nome if o.articolo.categoria else "",
+                o.matricola,
+                o.token,
+            ),
+        }
+        for o in oggetti
+    ]
+    return {
+        "token": v.token,
+        "riga": v.riga,
+        "colonna": v.colonna,
+        "etichetta": v.etichetta,
+        "url": v.get_absolute_url(),
+        "stato": _stato_vano(giacenze, oggetti, sotto_scorta, oggi),
+        "contenuto": contenuto,
+    }
 
 
 def dati_locale(locale: Locale, user) -> dict:
@@ -158,8 +221,10 @@ def dati_locale(locale: Locale, user) -> dict:
     giacenze = Giacenza.objects.select_related("articolo__categoria").order_by(
         "articolo__nome"
     )
+    oggetti = Oggetto.objects.select_related("articolo__categoria")
     mobili = locale.mobili.prefetch_related(
-        Prefetch("vani__giacenze", queryset=giacenze)
+        Prefetch("vani__giacenze", queryset=giacenze),
+        Prefetch("vani__oggetti", queryset=oggetti),
     ).order_by("nome")
     return {
         "locale": {
@@ -182,39 +247,7 @@ def dati_locale(locale: Locale, user) -> dict:
                 "altezza": float(m.altezza),
                 "righe": m.righe,
                 "colonne": m.colonne,
-                "vani": [
-                    {
-                        "token": v.token,
-                        "riga": v.riga,
-                        "colonna": v.colonna,
-                        "etichetta": v.etichetta,
-                        "url": v.get_absolute_url(),
-                        "stato": _stato_vano(
-                            list(v.giacenze.all()), sotto_scorta, oggi
-                        ),
-                        "contenuto": [
-                            {
-                                "testo": g.descrizione,
-                                # Testo in cui cercare dal 3D (minuscolo).
-                                "cerca": " ".join(
-                                    filter(
-                                        None,
-                                        [
-                                            g.articolo.nome,
-                                            g.articolo.categoria.nome
-                                            if g.articolo.categoria
-                                            else "",
-                                            g.matricola,
-                                            g.taglia,
-                                        ],
-                                    )
-                                ).lower(),
-                            }
-                            for g in v.giacenze.all()
-                        ],
-                    }
-                    for v in m.vani.all()
-                ],
+                "vani": [_dati_vano(v, sotto_scorta, oggi) for v in m.vani.all()],
             }
             for m in mobili
         ],
@@ -241,8 +274,13 @@ def vano_pagina(request, token):
             "vano": vano,
             "giacenze": [(g, g.stato_scadenza(oggi)) for g in giacenze],
             "fuori": Prestito.objects.aperti()
-            .filter(da_vano=vano)
+            .filter(da_vano=vano, oggetto__isnull=True)
             .select_related("articolo", "volontario"),
+            "oggetti": vano.oggetti.select_related("articolo", "posto__mobile"),
+            "di_casa_altrove": Oggetto.objects.filter(posto=vano)
+            .exclude(vano=vano)
+            .select_related("articolo", "vano__mobile")
+            .prefetch_related("prestiti__volontario"),
             "puo_prendere": puo_prendere(request.user),
             "movimenti": Movimento.objects.filter(Q(da_vano=vano) | Q(a_vano=vano))
             .select_related("articolo", "volontario")
@@ -252,8 +290,12 @@ def vano_pagina(request, token):
 
 
 def vano_qr(request, token):
-    """Destinazione del QR sull'etichetta (URL breve e maiuscolo)."""
-    return redirect("magazzino:vano", token=normalizza_token(token))
+    """Destinazione del QR sull'etichetta (URL breve e maiuscolo): un vano o un
+    oggetto, che condividono i codici."""
+    token = normalizza_token(token)
+    if Oggetto.objects.filter(token=token).exists():
+        return redirect("magazzino:oggetto", token=token)
+    return redirect("magazzino:vano", token=token)
 
 
 @webapp_view
@@ -324,7 +366,14 @@ def carico(request):
         except operazioni.OperazioneError as e:
             form.add_error(None, str(e))
         else:
-            messages.success(request, f"Caricato: {riga.articolo} ×{d['quantita']}.")
+            if isinstance(riga, list):
+                esito = (
+                    f"Creati {len(riga)} oggetti «{articolo}»: stampa le etichette "
+                    "dalla pagina del vano."
+                )
+            else:
+                esito = f"Caricato: {articolo} ×{d['quantita']}."
+            messages.success(request, esito)
             return _dopo(d["vano"])
     return _render(
         request,
@@ -533,6 +582,8 @@ def prestito_rientro(request, pk):
     prestito = get_object_or_404(
         Prestito.objects.select_related("articolo", "volontario", "da_vano"), pk=pk
     )
+    if prestito.oggetto_id:
+        return redirect(prestito.oggetto.get_absolute_url())
     if not puo_gestire_prestito(request.user, prestito):
         return render(request, "webapp/forbidden.html", status=403)
     if not prestito.aperto:
@@ -566,6 +617,164 @@ def prestito_rientro(request, pk):
             "indietro": reverse("magazzino:prestiti"),
         },
     )
+
+
+# --- Oggetti tracciati ---------------------------------------------------------------
+
+PERM_MANUTIENI = "magazzino.manutieni"
+PERM_PRESTITO = "magazzino.add_prestito"
+
+
+def puo_riporre(user, prestito) -> bool:
+    """Riporre chiude il prestito (chi lo ha, o chi gestisce) oppure sposta
+    l'oggetto (serve il permesso di movimento)."""
+    if prestito is not None:
+        return puo_gestire_prestito(user, prestito)
+    return user.has_perm(PERM_MOVIMENTA)
+
+
+def _oggetto(token):
+    return get_object_or_404(
+        Oggetto.objects.select_related(
+            "articolo", "vano__mobile__locale", "posto__mobile__locale"
+        ),
+        token=normalizza_token(token),
+    )
+
+
+@webapp_view
+def oggetto_pagina(request, token):
+    ogg = _oggetto(token)
+    prestito = ogg.prestito_aperto()
+    user = request.user
+    return _render(
+        request,
+        "magazzino/oggetto.html",
+        {
+            "oggetto": ogg,
+            "prestito": prestito,
+            "puo_prendere": prestito is None
+            and ogg.vano_id is not None
+            and ogg.stato != Oggetto.Stato.FUORI_USO
+            and user.has_perm(PERM_PRESTITO),
+            "puo_riporre": puo_riporre(user, prestito),
+            "puo_manutenere": user.has_perm(PERM_MANUTIENI),
+            "puo_etichetta": user.has_perm(PERM_MOVIMENTA),
+            "servizio_in_corso": servizio_in_corso(),
+            "storia": ogg.movimenti.select_related(
+                "volontario", "da_vano__mobile", "a_vano__mobile"
+            ).order_by("-created_at")[:15],
+        },
+    )
+
+
+@webapp_view
+def oggetto_azione(request, token, azione):
+    ogg = _oggetto(token)
+    prestito = ogg.prestito_aperto()
+    user = request.user
+    dati = request.POST if request.method == "POST" else None
+    if azione == "prendi":
+        if not user.has_perm(PERM_PRESTITO):
+            return render(request, "webapp/forbidden.html", status=403)
+        form = PrendiOggettoForm(ogg, user, dati)
+        titolo, pulsante = f"Prendi {ogg.nome}", "Prendilo"
+    elif azione == "riponi":
+        if not puo_riporre(user, prestito):
+            return render(request, "webapp/forbidden.html", status=403)
+        form = RiponiForm(ogg, dati)
+        titolo = "Rimettilo in magazzino" if prestito else f"Sposta {ogg.nome}"
+        pulsante = "Mettilo qui"
+    elif azione == "segnala":
+        form = SegnalaForm(dati)
+        titolo, pulsante = "Segnala un problema", "Segnala"
+    elif azione == "manutenzione":
+        if not user.has_perm(PERM_MANUTIENI):
+            return render(request, "webapp/forbidden.html", status=403)
+        form = ManutenzioneForm(dati)
+        titolo, pulsante = "Manutenzione fatta", "Registra"
+    else:
+        raise Http404
+
+    if request.method == "POST" and form.is_valid():
+        d = form.cleaned_data
+        try:
+            esito = _esegui_azione_oggetto(azione, ogg, user, d)
+        except operazioni.OperazioneError as e:
+            form.add_error(None, str(e))
+        else:
+            messages.success(request, esito)
+            return redirect(ogg.get_absolute_url())
+    return _render(
+        request,
+        "magazzino/azione.html",
+        {
+            "form": form,
+            "oggetto": ogg,
+            "titolo": titolo,
+            "pulsante": pulsante,
+            "indietro": ogg.get_absolute_url(),
+        },
+    )
+
+
+def _esegui_azione_oggetto(azione, ogg, user, d) -> str:
+    if azione == "prendi":
+        p = operazioni.presta_oggetto(
+            ogg, d["volontario"], user, attivita=d["attivita"], note=d["note"]
+        )
+        return (
+            f"{ogg.nome} è in prestito a {p.volontario.nome} {p.volontario.cognome}. "
+            "Quando torni, scansionalo e rimettilo a posto."
+        )
+    if azione == "riponi":
+        fatto = operazioni.riponi_oggetto(
+            ogg, d["vano"], user, problema=d["problema"], note=d["note"]
+        )
+        ogg.refresh_from_db()
+        esito = f"{ogg.nome} è in {d['vano'].etichetta}."
+        if fatto == Movimento.Tipo.RIENTRO:
+            esito = f"Rientrato: {esito}"
+        if not ogg.pronto:
+            esito += f" Da sistemare: {ogg.cosa_fare or 'vedi segnalazione'}."
+        return esito
+    if azione == "segnala":
+        operazioni.segnala(ogg, user, d["nota"], fuori_uso=d["fuori_uso"])
+        return "Segnalazione registrata: grazie."
+    operazioni.registra_manutenzione(
+        ogg, user, note=d["note"], fuori_uso=d["fuori_uso"]
+    )
+    if d["fuori_uso"]:
+        return f"{ogg.nome} resta fuori uso."
+    return f"{ogg.nome} è di nuovo pronto."
+
+
+@require_POST
+@webapp_view
+def vano_metti(request, token):
+    """«Metti qui»: l'oggetto col codice scansionato (o digitato) va in questo vano."""
+    vano = get_object_or_404(
+        Vano.objects.select_related("mobile"), token=normalizza_token(token)
+    )
+    codice = normalizza_token(
+        request.POST.get("codice", "").strip().rstrip("/").rsplit("/", 1)[-1]
+    )
+    ogg = Oggetto.objects.select_related("articolo").filter(token=codice).first()
+    if ogg is None:
+        ok, testo = False, f"Nessun oggetto con codice {codice or '—'}."
+    elif not puo_riporre(request.user, ogg.prestito_aperto()):
+        ok, testo = False, f"Non puoi spostare {ogg.nome}: non è in prestito a te."
+    else:
+        try:
+            operazioni.riponi_oggetto(ogg, vano, request.user)
+        except operazioni.OperazioneError as e:
+            ok, testo = False, str(e)
+        else:
+            ok, testo = True, f"{ogg.nome} → {vano.etichetta}"
+    if "application/json" in request.headers.get("Accept", ""):
+        return JsonResponse({"ok": ok, "messaggio": testo}, status=200 if ok else 400)
+    (messages.success if ok else messages.error)(request, testo)
+    return redirect(vano.get_absolute_url())
 
 
 # --- Layout: locali e mobili ---------------------------------------------------------
@@ -640,32 +849,62 @@ def mobile_elimina(request, locale_pk, pk):
     return JsonResponse({"ok": True, "dati": dati_locale(mobile.locale, request.user)})
 
 
+def _qr(url: str) -> str:
+    return mark_safe(segno.make_qr(url, error="m").svg_inline(scale=4, border=1))
+
+
+def _ids(request, nome) -> list[str]:
+    return [i for i in request.GET.get(nome, "").split(",") if i]
+
+
 @webapp_view
-@permission_required(PERM_LAYOUT)
 def etichette_stampa(request):
-    """Foglio da stampare: un'etichetta con QR code per ogni vano dei mobili scelti."""
-    ids = [i for i in request.GET.get("mobili", "").split(",") if i]
+    """Foglio da stampare: un'etichetta QR per ogni vano dei mobili scelti
+    (?mobili=, serve gestisci_layout) o per gli oggetti scelti (?oggetti=, serve
+    movimenta)."""
+    mobili_ids, oggetti_ids = _ids(request, "mobili"), _ids(request, "oggetti")
+    if (mobili_ids and not request.user.has_perm(PERM_LAYOUT)) or (
+        oggetti_ids and not request.user.has_perm(PERM_MOVIMENTA)
+    ):
+        return render(request, "webapp/forbidden.html", status=403)
     try:
         mobili = list(
-            Mobile.objects.filter(pk__in=ids)
+            Mobile.objects.filter(pk__in=mobili_ids)
             .select_related("locale")
             .prefetch_related("vani")
             .order_by("locale__nome", "nome")
         )
+        oggetti = list(
+            Oggetto.objects.filter(pk__in=oggetti_ids).select_related("articolo")
+        )
     except ValidationError as e:  # pk non validi
         raise Http404 from e
-    if not mobili:
+    if not mobili and not oggetti:
         raise Http404
     etichette = [
         {
-            "vano": v,
-            "svg": mark_safe(
-                segno.make_qr(v.get_qr_url(), error="m").svg_inline(scale=4, border=1)
-            ),
+            "titolo": m.nome,
+            "grande": v.posizione,
+            "sotto": m.locale.nome,
+            "token": v.token,
+            "svg": _qr(v.get_qr_url()),
         }
         for m in mobili
         for v in m.vani.all()
+    ] + [
+        {
+            "titolo": o.articolo.nome,
+            "grande": "",
+            "sotto": f"Matr. {o.matricola}" if o.matricola else "",
+            "token": o.token,
+            "svg": _qr(o.get_qr_url()),
+            "oggetto": True,
+        }
+        for o in oggetti
     ]
+    nomi = [m.nome for m in mobili] + [o.articolo.nome for o in oggetti]
     return render(
-        request, "magazzino/etichette.html", {"mobili": mobili, "etichette": etichette}
+        request,
+        "magazzino/etichette.html",
+        {"nomi": ", ".join(dict.fromkeys(nomi)), "etichette": etichette},
     )

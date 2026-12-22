@@ -80,6 +80,7 @@ function leggiColori() {
     scadenza: c("--series-2", "#eb6834"),
     scaduto: c("--danger", "#c62f2f"),
     scorta: c("--series-4", "#8a5cd0"),
+    manutenzione: new THREE.Color("#d9a400"),
     errore: c("--danger", "#c62f2f"),
   };
   const scuro = colori.sfondo.getHSL({}).l < 0.4;
@@ -247,7 +248,10 @@ function hash(s) {
 }
 
 function coloreStato(stato) {
-  return { pieno: colori.pieno, scadenza: colori.scadenza, scaduto: colori.scaduto, scorta: colori.scorta }[stato]
+  return {
+    pieno: colori.pieno, scadenza: colori.scadenza, scaduto: colori.scaduto,
+    scorta: colori.scorta, manutenzione: colori.manutenzione,
+  }[stato]
     || colori.pieno;
 }
 
@@ -653,6 +657,8 @@ corpo.addEventListener("submit", (e) => {
 
 
 function preparaFrammento() {
+  // Scanner di Telegram per le pagine nel pannello (metti qui, scegli vano).
+  if (window.MagazzinoScanner) window.MagazzinoScanner.prepara(corpo);
   // Accanto a ogni scelta di un vano: "Scegli nel 3D".
   corpo.querySelectorAll("select[data-scegli-vano]").forEach((select) => {
     const b = document.createElement("button");

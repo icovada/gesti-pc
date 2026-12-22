@@ -4,7 +4,7 @@ from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Permission
+from django.contrib.auth.models import Group, Permission
 from django.core.exceptions import ValidationError
 from django.db.models import ProtectedError
 from django.test import TestCase, override_settings
@@ -12,6 +12,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from gesti_pc.tokens import ALFABETO
+from servizio.models import Servizio
 from tg_bot import bot
 from tg_bot.models import TelegramUser
 from volontario.models import Volontario
@@ -25,6 +26,7 @@ from .models import (
     Locale,
     Mobile,
     Movimento,
+    Oggetto,
     Prestito,
     TipoDotazione,
     Vano,
@@ -529,8 +531,6 @@ class PrestitiTests(TestCase):
     def setUp(self):
         from django.contrib.auth.models import Group
 
-        from servizio.models import Servizio
-
         self.Group = Group
         self.locale = crea_locale()
         self.mobile = crea_mobile(self.locale)
@@ -561,7 +561,13 @@ class PrestitiTests(TestCase):
         gruppo = self.Group.objects.get(name="Magazziniere")
         self.assertEqual(
             set(gruppo.permissions.values_list("codename", flat=True)),
-            {"movimenta", "add_prestito", "change_prestito", "presta_ad_altri"},
+            {
+                "movimenta",
+                "add_prestito",
+                "change_prestito",
+                "presta_ad_altri",
+                "manutieni",
+            },
         )
 
     def test_senza_permessi_non_si_prende(self):
@@ -708,3 +714,209 @@ class PrestitiTests(TestCase):
         self.assertEqual(a.destinatari, [42])
         avvisi.segna_inviati(a)
         self.assertNotIn("prestito", avvisi.prepara_avvisi().testo)
+
+
+class OggettiTests(TestCase):
+    def setUp(self):
+        self.locale = crea_locale()
+        self.mobile = crea_mobile(self.locale)
+        self.b23 = self.mobile.vani.get(riga=2, colonna=2)
+        self.altro = self.mobile.vani.get(riga=1, colonna=1)
+        self.capo = User.objects.create_user(username="capo")
+        self.capo.groups.add(Group.objects.get(name="Magazziniere"))
+        self.tagliasiepi = Articolo.objects.create(
+            nome="Tagliasiepi",
+            tracciato=True,
+            da_restituire=True,
+            manutenzione_dopo_uso=True,
+            istruzioni_manutenzione="Rifornire la miscela, affilare le lame",
+        )
+        [self.ogg] = operazioni.carica(
+            self.tagliasiepi, self.b23, 1, self.capo, matricola="TS-1"
+        )
+        self.user = User.objects.create_user(username="mario")
+        self.mario = Volontario.objects.create(
+            codice_fiscale="RSSMRA90A01H501W",
+            nome="Mario",
+            cognome="Rossi",
+            user=self.user,
+        )
+        concedi(self.user, "add_prestito")
+        self.client.force_login(self.user)
+
+    def url(self, azione=None):
+        if azione is None:
+            return self.ogg.get_absolute_url()
+        return reverse("magazzino:oggetto_azione", args=[self.ogg.token, azione])
+
+    def test_carico_crea_oggetti_col_posto(self):
+        self.assertEqual(
+            (self.ogg.vano, self.ogg.posto, self.ogg.matricola),
+            (self.b23, self.b23, "TS-1"),
+        )
+        self.assertFalse(Giacenza.objects.exists())
+        altri = operazioni.carica(self.tagliasiepi, self.altro, 2, self.capo)
+        self.assertEqual(len(altri), 2)
+        self.assertNotEqual(altri[0].token, altri[1].token)
+
+    def test_qr_porta_all_oggetto(self):
+        r = self.client.get(f"/M/{self.ogg.token}")
+        self.assertRedirects(r, self.url())
+        r = self.client.get(f"/M/{self.b23.token}")
+        self.assertRedirects(r, self.b23.get_absolute_url())
+
+    def test_giro_completo_prendi_riponi_manutenzione(self):
+        pagina = self.client.get(self.url())
+        self.assertContains(pagina, "Prendilo")
+        self.client.post(self.url("prendi"), {})
+        self.ogg.refresh_from_db()
+        self.assertIsNone(self.ogg.vano)
+        prestito = self.ogg.prestito_aperto()
+        self.assertEqual(prestito.volontario, self.mario)
+
+        # Torno, scansiono: un tocco per rimetterlo al suo posto.
+        pagina = self.client.get(self.url())
+        self.assertContains(pagina, f"Rimettilo in {self.b23.etichetta}")
+        r = self.client.post(self.url("riponi"), {"vano": self.b23.token})
+        self.assertRedirects(r, self.url())
+        self.ogg.refresh_from_db()
+        self.assertEqual(self.ogg.vano, self.b23)
+        self.assertFalse(self.ogg.prestito_aperto())
+        # Manutenzione dopo l'uso: risulta da sistemare, con le istruzioni.
+        self.assertEqual(self.ogg.stato, Oggetto.Stato.DA_SISTEMARE)
+        pagina = self.client.get(self.url())
+        self.assertContains(pagina, "affilare le lame")
+        self.assertNotContains(pagina, "Manutenzione fatta")  # mario non può
+
+        # Il magazziniere lo sistema.
+        self.client.force_login(self.capo)
+        self.assertEqual(
+            self.client.post(self.url("manutenzione"), {"note": "Fatto"}).status_code,
+            302,
+        )
+        self.ogg.refresh_from_db()
+        self.assertTrue(self.ogg.pronto)
+        self.assertEqual(
+            list(
+                self.ogg.movimenti.order_by("created_at").values_list("tipo", flat=True)
+            ),
+            ["carico", "prestito", "rientro", "segnalazione", "manutenzione"],
+        )
+
+    def test_da_sistemare_richiede_conferma_per_prenderlo(self):
+        operazioni.segnala(self.ogg, self.capo, "Lama scheggiata")
+        self.assertNotContains(self.client.get(self.url()), 'type="submit">Prendilo')
+        r = self.client.post(self.url("prendi"), {})
+        self.assertContains(r, "Lo prendo lo stesso")
+        self.client.post(self.url("prendi"), {"consapevole": "on"})
+        self.assertIsNotNone(self.ogg.prestito_aperto())
+
+    def test_fuori_uso_non_si_presta(self):
+        operazioni.segnala(self.ogg, self.capo, "Motore rotto", fuori_uso=True)
+        with self.assertRaises(operazioni.OperazioneError):
+            operazioni.presta_oggetto(self.ogg, self.mario, self.user)
+
+    def test_riponi_altrove_con_problema(self):
+        operazioni.presta_oggetto(self.ogg, self.mario, self.capo)
+        self.tagliasiepi.manutenzione_dopo_uso = False
+        self.tagliasiepi.save()
+        self.client.post(
+            self.url("riponi"), {"vano": self.altro.token, "problema": "Cavo rovinato"}
+        )
+        self.ogg.refresh_from_db()
+        self.assertEqual(self.ogg.vano, self.altro)
+        self.assertTrue(self.ogg.fuori_posto)
+        self.assertEqual(self.ogg.nota_stato, "Cavo rovinato")
+
+    def test_spostare_senza_prestito_richiede_movimenta(self):
+        self.assertEqual(
+            self.client.post(
+                self.url("riponi"), {"vano": self.altro.token}
+            ).status_code,
+            403,
+        )
+
+    def test_metti_qui_da_scanner(self):
+        operazioni.presta_oggetto(self.ogg, self.mario, self.capo)
+        url = reverse("magazzino:vano_metti", args=[self.altro.token])
+        r = self.client.post(
+            url,
+            {"codice": f"https://pc.example.org/M/{self.ogg.token}"},
+            headers={"Accept": "application/json"},
+        )
+        self.assertEqual(
+            r.json(),
+            {"ok": True, "messaggio": f"{self.ogg.nome} → {self.altro.etichetta}"},
+        )
+        r = self.client.post(
+            url, {"codice": "XXXXXXXX"}, headers={"Accept": "application/json"}
+        )
+        self.assertEqual(r.status_code, 400)
+        # Ora è nel vano e non in prestito: mario non può spostarlo.
+        r = self.client.post(
+            reverse("magazzino:vano_metti", args=[self.b23.token]),
+            {"codice": self.ogg.token},
+            headers={"Accept": "application/json"},
+        )
+        self.assertIn("Non puoi spostare", r.json()["messaggio"])
+
+    def test_vano_mostra_oggetti_e_assenti(self):
+        operazioni.presta_oggetto(self.ogg, self.mario, self.capo)
+        pagina = self.client.get(self.b23.get_absolute_url())
+        self.assertContains(pagina, "con Mario Rossi")
+        self.assertContains(pagina, "manca")
+
+    def test_traccia_articolo_esistente(self):
+        radio = Articolo.objects.create(nome="Radio")
+        operazioni.carica(radio, self.altro, 2, self.capo)
+        operazioni.carica(radio, self.b23, 1, self.capo, matricola="R-9")
+        self.assertEqual(operazioni.traccia_articolo(radio), 3)
+        self.assertFalse(Giacenza.objects.filter(articolo=radio).exists())
+        self.assertEqual(radio.oggetti.get(matricola="R-9").posto, self.b23)
+        self.assertEqual(operazioni.traccia_articolo(radio), 0)
+
+    def test_dati_3d_e_avvisi(self):
+        operazioni.segnala(self.ogg, self.capo)
+        dati = self.client.get(
+            reverse("magazzino:locale_dati", args=[self.locale.pk])
+        ).json()
+        vano = next(
+            v for v in dati["mobili"][0]["vani"] if v["token"] == self.b23.token
+        )
+        self.assertEqual(vano["stato"], "manutenzione")
+        self.assertIn(self.ogg.token.lower(), vano["contenuto"][0]["cerca"])
+        TelegramUser.objects.create(
+            telegram_id=7,
+            volontario=Volontario.objects.create(
+                codice_fiscale="VRDLGU85M01F205P",
+                nome="Capo",
+                cognome="Bianchi",
+                user=self.capo,
+            ),
+        )
+        a = avvisi.prepara_avvisi()
+        self.assertIn("affilare le lame", a.testo)
+        self.assertEqual(a.destinatari, [7])
+        avvisi.segna_inviati(a)
+        self.assertNotIn("Da sistemare", avvisi.prepara_avvisi().testo)
+
+    def test_dove_e_etichette(self):
+        operazioni.presta_oggetto(self.ogg, self.mario, self.capo)
+        testo = avvisi.testo_dove(
+            "tagliasiepi",
+            [],
+            0,
+            avvisi.cerca_fuori("tagliasiepi"),
+            avvisi.cerca_oggetti("tagliasiepi"),
+        )
+        self.assertIn("Tagliasiepi #TS-1</b> — in prestito a Mario Rossi", testo)
+        self.assertEqual(testo.count("Tagliasiepi"), 1)  # non ripetuto tra i prestiti
+        self.assertEqual(avvisi.pulsanti_dove([], [self.ogg])[0][1], self.url())
+        url = reverse("magazzino:etichette")
+        self.assertEqual(
+            self.client.get(url, {"oggetti": str(self.ogg.pk)}).status_code, 403
+        )
+        self.client.force_login(self.capo)
+        self.assertContains(
+            self.client.get(url, {"oggetti": str(self.ogg.pk)}), self.ogg.token
+        )

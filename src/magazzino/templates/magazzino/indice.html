@@ -39,8 +39,17 @@
 {% if risultati is not None %}
 <section class="card">
     <h2>Risultati per «{{ q }}»</h2>
-    {% if risultati %}
+    {% if risultati or oggetti_trovati %}
     <ul class="list">
+        {% for o in oggetti_trovati %}
+        <li>
+            <div>
+                <div><a href="{{ o.get_absolute_url }}">{{ o.nome }}</a>{% if not o.pronto %} <span class="badge stato-{{ o.stato }}">{{ o.get_stato_display }}</span>{% endif %}</div>
+                <div class="muted">{% if o.vano %}{{ o.vano.mobile.locale }} › {{ o.vano.etichetta }}{% else %}fuori / da collocare{% endif %}</div>
+            </div>
+            {% if o.vano %}<a href="{{ o.vano.get_3d_url }}">3D</a>{% endif %}
+        </li>
+        {% endfor %}
         {% for g in risultati %}
         <li>
             <div>
@@ -93,6 +102,23 @@
                 <div class="muted">{{ g.dove }}</div>
             </div>
             <span class="badge {% if g.scadenza < oggi %}stato-scaduto{% else %}stato-scadenza{% endif %}">{% if g.scadenza < oggi %}scaduto il{% else %}scade il{% endif %} {{ g.scadenza|date:"d/m/Y" }}</span>
+        </li>
+        {% endfor %}
+    </ul>
+</section>
+{% endif %}
+
+{% if da_sistemare %}
+<section class="card">
+    <h2>Da sistemare</h2>
+    <ul class="list">
+        {% for o in da_sistemare %}
+        <li>
+            <div>
+                <div><a href="{{ o.get_absolute_url }}">{{ o.nome }}</a></div>
+                <div class="muted">{{ o.cosa_fare|default:"vedi segnalazione" }}</div>
+            </div>
+            <span class="badge stato-{{ o.stato }}">{{ o.get_stato_display }}</span>
         </li>
         {% endfor %}
     </ul>

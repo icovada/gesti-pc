@@ -1,0 +1,93 @@
+{% extends base_template %}
+{% load static %}
+{% block title %}{{ oggetto.nome }} — Magazzino{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'magazzino/magazzino.css' %}">{% endblock %}
+{% block body_attrs %} data-back="{% url 'magazzino:indice' %}"{% endblock %}
+{% block scripts %}<script src="{% static 'magazzino/scansiona.js' %}"></script>{% endblock %}
+{% block content %}
+<div class="oggetto" data-oggetto="{{ oggetto.token }}">
+<div class="card-head">
+    <div>
+        <h1>{{ oggetto.articolo.nome }}</h1>
+        <p class="lead">{% if oggetto.matricola %}Matricola {{ oggetto.matricola }} · {% endif %}<span class="mono">{{ oggetto.token }}</span></p>
+    </div>
+    <span class="badge stato-{{ oggetto.stato }}">{{ oggetto.get_stato_display }}</span>
+</div>
+
+{% if not oggetto.pronto %}
+<div class="flash {% if oggetto.stato == 'fuori_uso' %}error{% endif %} avviso-stato" role="status">
+    <strong>{% if oggetto.stato == 'fuori_uso' %}Fuori uso{% else %}Da sistemare{% endif %}:</strong>
+    {{ oggetto.cosa_fare|default:"vedi la segnalazione nella storia." }}
+</div>
+{% endif %}
+
+<section class="card dove-sta">
+    {% if prestito %}
+    <div class="dove">📤 In prestito a <strong>{{ prestito.volontario.nome }} {{ prestito.volontario.cognome }}</strong></div>
+    <div class="muted">dal {{ prestito.created_at|date:"d/m/Y H:i" }}{% if prestito.attivita %} · {{ prestito.attivita }}{% endif %}</div>
+    {% elif oggetto.vano %}
+    <div class="dove">📍 <a href="{{ oggetto.vano.get_absolute_url }}">{{ oggetto.vano.mobile.locale }} › {{ oggetto.vano.etichetta }}</a></div>
+    {% if oggetto.fuori_posto %}<div class="muted">⚠️ Fuori posto: il suo posto è {{ oggetto.posto.etichetta }}</div>{% endif %}
+    {% else %}
+    <div class="dove">❔ Da collocare</div>
+    {% endif %}
+    {% if oggetto.posto and not oggetto.fuori_posto and oggetto.vano != oggetto.posto %}<div class="muted">Il suo posto: {{ oggetto.posto.etichetta }}</div>{% endif %}
+
+    <div class="azione-principale">
+    {% if prestito and puo_riporre %}
+        {% if oggetto.posto %}
+        <form method="post" action="{% url 'magazzino:oggetto_azione' oggetto.token 'riponi' %}">
+            {% csrf_token %}<input type="hidden" name="vano" value="{{ oggetto.posto.token }}">
+            <button class="btn big" type="submit">Rimettilo in {{ oggetto.posto.etichetta }}</button>
+        </form>
+        <a class="btn secondary" href="{% url 'magazzino:oggetto_azione' oggetto.token 'riponi' %}">Altrove, o c'è un problema…</a>
+        {% else %}
+        <a class="btn big" href="{% url 'magazzino:oggetto_azione' oggetto.token 'riponi' %}">Rimettilo in magazzino</a>
+        {% endif %}
+    {% elif puo_prendere %}
+        {% if oggetto.pronto %}
+        <form method="post" action="{% url 'magazzino:oggetto_azione' oggetto.token 'prendi' %}">
+            {% csrf_token %}{% if servizio_in_corso %}<input type="hidden" name="attivita" value="servizio:{{ servizio_in_corso.pk }}">{% endif %}
+            <button class="btn big" type="submit">Prendilo{% if servizio_in_corso %} per {{ servizio_in_corso.nome }}{% endif %}</button>
+        </form>
+        {% endif %}
+        <a class="btn {% if oggetto.pronto %}secondary{% else %}big{% endif %}" href="{% url 'magazzino:oggetto_azione' oggetto.token 'prendi' %}">{% if oggetto.pronto %}Per qualcun altro o un'altra attività…{% else %}Prendilo lo stesso…{% endif %}</a>
+    {% elif oggetto.fuori_posto and puo_riporre %}
+        <form method="post" action="{% url 'magazzino:oggetto_azione' oggetto.token 'riponi' %}">
+            {% csrf_token %}<input type="hidden" name="vano" value="{{ oggetto.posto.token }}">
+            <button class="btn big" type="submit">Rimettilo al suo posto ({{ oggetto.posto.etichetta }})</button>
+        </form>
+    {% elif not oggetto.vano and not prestito and puo_riporre %}
+        <a class="btn big" href="{% url 'magazzino:oggetto_azione' oggetto.token 'riponi' %}">Collocalo</a>
+    {% endif %}
+    </div>
+</section>
+
+<section class="card">
+    <div class="row">
+        {% if puo_manutenere and not oggetto.pronto %}<a class="btn" href="{% url 'magazzino:oggetto_azione' oggetto.token 'manutenzione' %}">🔧 Manutenzione fatta</a>{% endif %}
+        <a class="btn secondary" href="{% url 'magazzino:oggetto_azione' oggetto.token 'segnala' %}">Segnala un problema</a>
+        {% if puo_riporre and oggetto.vano and not prestito %}<a class="btn secondary" href="{% url 'magazzino:oggetto_azione' oggetto.token 'riponi' %}">Sposta</a>{% endif %}
+        {% if puo_etichetta and not frammento %}<a class="btn link" href="{% url 'magazzino:etichette' %}?oggetti={{ oggetto.pk }}" target="_blank" rel="noopener">Etichetta QR</a>{% endif %}
+    </div>
+    {% if oggetto.articolo.manutenzione_dopo_uso %}<p class="muted">Dopo ogni uso: {{ oggetto.articolo.istruzioni_manutenzione|default:"manutenzione" }}.</p>{% endif %}
+</section>
+
+{% if storia %}
+<section class="card">
+    <h2>Storia</h2>
+    <ul class="list">
+        {% for m in storia %}
+        <li>
+            <div>
+                <div>{{ m.get_tipo_display }}{% if m.a_vano %} → {{ m.a_vano.etichetta }}{% elif m.da_vano and m.tipo == 'prestito' %} da {{ m.da_vano.etichetta }}{% endif %}</div>
+                <div class="muted">{% if m.volontario %}{{ m.volontario.nome }} {{ m.volontario.cognome }}{% endif %}{% if m.note %} · {{ m.note }}{% endif %}</div>
+            </div>
+            <span class="muted nowrap">{{ m.created_at|date:"d/m/y H:i" }}</span>
+        </li>
+        {% endfor %}
+    </ul>
+</section>
+{% endif %}
+</div>
+{% endblock %}

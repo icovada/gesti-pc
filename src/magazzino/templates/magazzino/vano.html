@@ -3,6 +3,7 @@
 {% block title %}{{ vano.etichetta }} — Magazzino{% endblock %}
 {% block head %}<link rel="stylesheet" href="{% static 'magazzino/magazzino.css' %}">{% endblock %}
 {% block body_attrs %} data-back="{% url 'magazzino:indice' %}"{% endblock %}
+{% block scripts %}<script src="{% static 'magazzino/scansiona.js' %}"></script>{% endblock %}
 {% block content %}
 <div class="vano" data-vano="{{ vano.token }}">
 <div class="card-head">
@@ -39,8 +40,10 @@
         </li>
         {% endfor %}
     </ul>
-    {% else %}
+    {% elif not oggetti %}
     <p class="empty">Vano vuoto.</p>
+    {% else %}
+    <p class="muted">Solo oggetti tracciati (qui sotto).</p>
     {% endif %}
     {% if perms.magazzino.movimenta %}
     <div class="row">
@@ -48,6 +51,48 @@
         <a class="btn secondary" href="{% url 'magazzino:rientro' %}?vano={{ vano.token }}">Restituzione dotazione</a>
     </div>
     {% endif %}
+</section>
+
+{% if oggetti or di_casa_altrove %}
+<section class="card">
+    <h2>Oggetti</h2>
+    <ul class="list">
+        {% for o in oggetti %}
+        <li>
+            <div>
+                <a href="{{ o.get_absolute_url }}">{{ o.nome }}</a>
+                {% if not o.pronto %}<span class="badge stato-{{ o.stato }}">{{ o.get_stato_display }}</span>{% endif %}
+                {% if o.fuori_posto %}<div class="muted">⚠️ Fuori posto: va in {{ o.posto.etichetta }}</div>{% endif %}
+            </div>
+            <a href="{{ o.get_absolute_url }}">›</a>
+        </li>
+        {% endfor %}
+        {% for o in di_casa_altrove %}
+        <li class="assente">
+            <div>
+                <a href="{{ o.get_absolute_url }}">{{ o.nome }}</a>
+                <div class="muted">
+                    {% for p in o.prestiti.all %}{% if not p.chiuso_at %}📤 con {{ p.volontario.nome }} {{ p.volontario.cognome }}{% endif %}{% endfor %}
+                    {% if o.vano %}📍 ora in {{ o.vano.etichetta }}{% endif %}
+                </div>
+            </div>
+            <span class="muted">manca</span>
+        </li>
+        {% endfor %}
+    </ul>
+    {% if perms.magazzino.movimenta and oggetti and not frammento %}<p><a href="{% url 'magazzino:etichette' %}?oggetti={% for o in oggetti %}{{ o.pk }}{% if not forloop.last %},{% endif %}{% endfor %}" target="_blank" rel="noopener">Stampa le etichette di questi oggetti</a></p>{% endif %}
+</section>
+{% endif %}
+
+<section class="card">
+    <h2>Metti qui un oggetto</h2>
+    <form class="metti-qui" method="post" action="{% url 'magazzino:vano_metti' vano.token %}">
+        {% csrf_token %}
+        <input name="codice" placeholder="Codice" aria-label="Codice dell'oggetto" autocomplete="off" autocapitalize="characters" required>
+        <button class="btn" type="submit">Metti qui</button>
+        <button class="btn secondary" type="button" data-metti-qui="{% url 'magazzino:vano_metti' vano.token %}" data-csrf="{{ csrf_token }}" hidden>📷 Scansiona oggetti</button>
+    </form>
+    <p class="muted">Per riportare o spostare un oggetto: scansiona l'etichetta del vano, poi quelle degli oggetti.</p>
 </section>
 
 {% if fuori %}

@@ -12,6 +12,7 @@ body { margin: 0; font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Ari
 .mobile { font-size: 11pt; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pos { font-size: 22pt; font-weight: 800; letter-spacing: 0.5px; }
 .locale { font-size: 8pt; color: #444; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oggetto .mobile { white-space: normal; font-size: 12pt; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 .token { font-family: ui-monospace, Menlo, monospace; font-size: 8pt; margin-top: 1mm; letter-spacing: 1px; }
 @media print {
   .istruzioni { display: none; }

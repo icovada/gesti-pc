@@ -104,7 +104,15 @@ VANO_LUNGHEZZA_TOKEN = 8  # 40 bit: basta, la pagina del vano richiede il login
 
 
 def _nuovo_vano_token() -> str:
-    return nuovo_token(VANO_LUNGHEZZA_TOKEN)
+    """Codice per l'etichetta QR: vani e oggetti condividono lo stesso URL (/M/…),
+    quindi il codice è unico tra i due."""
+    while True:
+        token = nuovo_token(VANO_LUNGHEZZA_TOKEN)
+        if not (
+            Vano.objects.filter(token=token).exists()
+            or Oggetto.objects.filter(token=token).exists()
+        ):
+            return token
 
 
 def _misura(**kwargs) -> models.DecimalField:
@@ -350,6 +358,23 @@ class Articolo(models.Model):
         help_text="Torna in magazzino dopo l'uso (tenda, radio…): il prelievo "
         "propone il prestito invece del consumo.",
     )
+    tracciato = models.BooleanField(
+        "tracciato singolarmente",
+        default=False,
+        help_text="Ogni pezzo è un Oggetto con la sua etichetta QR, il suo posto e "
+        "la sua storia (tagliasiepi, generatore, radio). Per attivarlo su un "
+        "articolo che ha già giacenze usa l'azione «Traccia singolarmente».",
+    )
+    manutenzione_dopo_uso = models.BooleanField(
+        "manutenzione dopo l'uso",
+        default=False,
+        help_text="Al rientro da un prestito l'oggetto risulta «da sistemare».",
+    )
+    istruzioni_manutenzione = models.CharField(
+        max_length=200,
+        blank=True,
+        help_text="Es. «Rifornire la miscela, affilare le lame».",
+    )
     avviso_scorta_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta:
@@ -486,6 +511,8 @@ class Movimento(models.Model):
         PRESTITO = "prestito", "Prestito"
         RIENTRO = "rientro", "Rientro prestito"
         PERSO = "perso", "Non rientrato"
+        SEGNALAZIONE = "segnalazione", "Da sistemare"
+        MANUTENZIONE = "manutenzione", "Manutenzione"
 
     pkid = models.UUIDField(default=uuid4, primary_key=True)
     tipo = models.CharField(max_length=20, choices=Tipo.choices)
@@ -541,6 +568,13 @@ class Movimento(models.Model):
         blank=True,
         related_name="movimenti",
     )
+    oggetto = models.ForeignKey(
+        "Oggetto",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="movimenti",
+    )
     note = models.CharField(max_length=200, blank=True)
     created_at = models.DateTimeField("quando", auto_now_add=True)
 
@@ -568,6 +602,13 @@ class Prestito(models.Model):
     pkid = models.UUIDField(default=uuid4, primary_key=True)
     articolo = models.ForeignKey(
         Articolo, on_delete=models.PROTECT, related_name="prestiti"
+    )
+    oggetto = models.ForeignKey(
+        "Oggetto",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="prestiti",
     )
     taglia = models.CharField(max_length=10, blank=True)
     matricola = models.CharField(max_length=50, blank=True)
@@ -651,3 +692,94 @@ class Prestito(models.Model):
     @property
     def aperto(self) -> bool:
         return self.chiuso_at is None
+
+
+class Oggetto(models.Model):
+    """Un pezzo tracciato singolarmente: ha un'etichetta QR, un posto abituale, una
+    posizione attuale (un vano, oppure fuori in prestito) e uno stato."""
+
+    class Stato(models.TextChoices):
+        PRONTO = "pronto", "Pronto"
+        DA_SISTEMARE = "da_sistemare", "Da sistemare"
+        FUORI_USO = "fuori_uso", "Fuori uso"
+
+    pkid = models.UUIDField(default=uuid4, primary_key=True)
+    articolo = models.ForeignKey(
+        Articolo, on_delete=models.PROTECT, related_name="oggetti"
+    )
+    token = models.CharField(
+        max_length=VANO_LUNGHEZZA_TOKEN,
+        unique=True,
+        default=_nuovo_vano_token,
+        editable=False,
+    )
+    matricola = models.CharField(max_length=50, blank=True)
+    posto = models.ForeignKey(
+        Vano,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="oggetti_di_casa",
+        verbose_name="posto abituale",
+        help_text="Dove va rimesso: il rientro lo propone.",
+    )
+    vano = models.ForeignKey(
+        Vano,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="oggetti",
+        verbose_name="dove si trova",
+        help_text="Vuoto: in prestito o da collocare.",
+    )
+    stato = models.CharField(max_length=20, choices=Stato.choices, default=Stato.PRONTO)
+    nota_stato = models.CharField(
+        "cosa c'è da fare",
+        max_length=200,
+        blank=True,
+        help_text="Per gli oggetti da sistemare o fuori uso.",
+    )
+    data_acquisto = models.DateField(null=True, blank=True)
+    note = models.TextField(blank=True)
+    avviso_stato_at = models.DateTimeField(null=True, blank=True, editable=False)
+
+    class Meta:
+        verbose_name = "Oggetto"
+        verbose_name_plural = "Oggetti"
+        ordering = ["articolo__nome", "matricola"]
+        permissions = [
+            ("manutieni", "Può registrare la manutenzione degli oggetti"),
+        ]
+
+    def __str__(self) -> str:
+        return self.nome
+
+    @property
+    def nome(self) -> str:
+        return f"{self.articolo.nome} #{self.matricola or self.token}"
+
+    @property
+    def pronto(self) -> bool:
+        return self.stato == self.Stato.PRONTO
+
+    @property
+    def cosa_fare(self) -> str:
+        return self.nota_stato or self.articolo.istruzioni_manutenzione
+
+    def prestito_aperto(self) -> "Prestito | None":
+        return (
+            self.prestiti.filter(chiuso_at__isnull=True)
+            .select_related("volontario")
+            .first()
+        )
+
+    @property
+    def fuori_posto(self) -> bool:
+        return bool(self.vano_id and self.posto_id and self.vano_id != self.posto_id)
+
+    def get_absolute_url(self) -> str:
+        return reverse("magazzino:oggetto", args=[self.token])
+
+    def get_qr_url(self) -> str:
+        path = reverse("vano_qr", args=[self.token])
+        return f"{settings.SITE_URL.rstrip('/')}{path}".upper()
