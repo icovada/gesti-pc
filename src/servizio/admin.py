@@ -1,7 +1,8 @@
 from datetime import timedelta
 
 from django.contrib import admin
-from django.db.models import Count, DurationField, ExpressionWrapper, F
+from django.db.models import Count, DurationField, ExpressionWrapper, F, Q
+from django.db.models.functions import Coalesce
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html
@@ -155,6 +156,29 @@ class DurataFilter(admin.SimpleListFilter):
         return queryset
 
 
+class FuoriOrarioServizioFilter(admin.SimpleListFilter):
+    """Timbrature di un servizio che cadono oltre un'ora prima dell'inizio o dopo la fine."""
+
+    title = "orario rispetto al servizio"
+    parameter_name = "fuori_orario"
+    MARGINE = timedelta(hours=1)
+
+    def lookups(self, request, model_admin):
+        return [("si", "Più di 1 ora fuori dall'orario del servizio")]
+
+    def queryset(self, request, queryset):
+        if self.value() != "si":
+            return queryset
+        # I servizi senza fine (righe vecchie) usano l'inizio come fine.
+        inizio = F("fkservizio__data_ora") - self.MARGINE
+        fine = (
+            Coalesce("fkservizio__data_ora_fine", "fkservizio__data_ora") + self.MARGINE
+        )
+        return queryset.filter(fkservizio__isnull=False).filter(
+            Q(clock_in__lt=inizio) | Q(clock_in__gt=fine) | Q(clock_out__gt=fine)
+        )
+
+
 @admin.register(Timbratura)
 class TimbraturaAdmin(admin.ModelAdmin):
     list_display = [
@@ -171,6 +195,7 @@ class TimbraturaAdmin(admin.ModelAdmin):
     list_filter = [
         "clock_in",
         DurataFilter,
+        FuoriOrarioServizioFilter,
         "inserita_manualmente",
         ("modificata_at", admin.EmptyFieldListFilter),
         "fkservizio",

@@ -330,3 +330,46 @@ class TimbraturaAdminDurataTests(TestCase):
             reverse("admin:servizio_timbratura_change", args=[self.lunga.pk])
         )
         self.assertContains(response, "3h 0m")
+
+
+class TimbraturaAdminFuoriOrarioTests(TestCase):
+    def test_filtro_timbrature_fuori_orario_servizio(self):
+        self.client.force_login(
+            get_user_model().objects.create_superuser(
+                "admin", "admin@example.org", "pw"
+            )
+        )
+        volontario = Volontario.objects.create(
+            codice_fiscale="RSSMRA90A01H501W", nome="Mario", cognome="Rossi"
+        )
+        t0 = timezone.now() - timedelta(days=3)
+        servizio = Servizio.objects.create(
+            nome="Sagra",
+            data_ora=t0,
+            data_ora_fine=t0 + timedelta(hours=4),
+            send_message=False,
+        )
+
+        def timbra(entrata, uscita, **link):
+            return Timbratura.objects.create(
+                fkvolontario=volontario,
+                clock_in=t0 + timedelta(hours=entrata),
+                clock_out=None if uscita is None else t0 + timedelta(hours=uscita),
+                **link,
+            )
+
+        timbra(0, 4, fkservizio=servizio)  # puntuale
+        timbra(-0.9, 4.9, fkservizio=servizio)  # entro il margine
+        timbra(-2, -1.5)  # nessun servizio
+        fuori = [
+            timbra(-2, 4, fkservizio=servizio),  # entra 2 ore prima
+            timbra(0, 6, fkservizio=servizio),  # esce 2 ore dopo
+            timbra(6, None, fkservizio=servizio),  # aperta, dopo la fine
+        ]
+
+        response = self.client.get(
+            reverse("admin:servizio_timbratura_changelist"), {"fuori_orario": "si"}
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertCountEqual(response.context["cl"].result_list, fuori)
