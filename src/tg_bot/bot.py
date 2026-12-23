@@ -1514,15 +1514,15 @@ async def send_weekly_summary(context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def check_allerte(context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Controlla AllertaLOM e avvisa il gruppo quando un'allerta cambia livello.
+    """Controlla AllertaLOM e avvisa la chat allerte quando un'allerta cambia livello.
 
     Le categorie da controllare in questa esecuzione arrivano da ``context.job.data``.
     Per evitare notifiche duplicate confrontiamo il livello corrente con l'ultimo
     memorizzato in ``AllertaMeteoStato`` e pubblichiamo un messaggio solo se cambia.
     """
-    chat_id = settings.TELEGRAM_SURVEY_CHAT_ID
+    chat_id = settings.ALLERTALOM_CHAT_ID
     if not chat_id:
-        logger.warning("TELEGRAM_SURVEY_CHAT_ID not configured, skipping allerta check")
+        logger.warning("ALLERTALOM_CHAT_ID not configured, skipping allerta check")
         return
 
     categories = context.job.data["categories"]

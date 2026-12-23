@@ -196,9 +196,14 @@ ALLERTALOM_HORIZON_HOURS = int(os.getenv("ALLERTALOM_HORIZON_HOURS", "24"))
 # Livello minimo che fa scattare una notifica (1=giallo, 2=arancione, 3=rosso).
 ALLERTALOM_MIN_LEVEL = int(os.getenv("ALLERTALOM_MIN_LEVEL", "1"))
 
-# Forum topic ID dove pubblicare le allerte meteo. Lasciare vuoto per il thread
-# principale (topic "General"): in tal caso message_thread_id viene omesso, perché
-# Telegram non accetta un ID esplicito per il General.
+# Chat dove pubblicare le allerte meteo. Vuoto = stessa chat dei sondaggi
+# (TELEGRAM_SURVEY_CHAT_ID).
+ALLERTALOM_CHAT_ID = os.getenv("ALLERTALOM_CHAT_ID") or TELEGRAM_SURVEY_CHAT_ID
+
+# Forum topic ID (nella chat ALLERTALOM_CHAT_ID) dove pubblicare le allerte meteo.
+# Lasciare vuoto per il thread principale (topic "General"): in tal caso
+# message_thread_id viene omesso, perché Telegram non accetta un ID esplicito
+# per il General.
 _allerta_thread = os.getenv("ALLERTALOM_THREAD_ID")
 ALLERTALOM_THREAD_ID = int(_allerta_thread) if _allerta_thread else None
 

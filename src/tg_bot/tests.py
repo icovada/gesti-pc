@@ -373,7 +373,7 @@ def _job_context(categories):
 
 
 @override_settings(
-    TELEGRAM_SURVEY_CHAT_ID="-1001234567890",
+    ALLERTALOM_CHAT_ID="-1001234567890",
     ALLERTALOM_THREAD_ID=None,
     ALLERTALOM_COMUNE_ISTAT="108055",
     ALLERTALOM_MIN_LEVEL=1,
@@ -461,7 +461,7 @@ class CheckAllerteTests(TestCase):
 
     async def test_no_chat_configured_skips_fetch(self):
         context = _job_context([7])
-        with override_settings(TELEGRAM_SURVEY_CHAT_ID=None):
+        with override_settings(ALLERTALOM_CHAT_ID=None):
             with patch.object(allertalom, "fetch_forecast", AsyncMock()) as mock_fetch:
                 await bot.check_allerte(context)
             mock_fetch.assert_not_called()
