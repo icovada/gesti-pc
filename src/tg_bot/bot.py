@@ -1520,9 +1520,11 @@ async def check_allerte(context: ContextTypes.DEFAULT_TYPE) -> None:
     Per evitare notifiche duplicate confrontiamo il livello corrente con l'ultimo
     memorizzato in ``AllertaMeteoStato`` e pubblichiamo un messaggio solo se cambia.
     """
-    chat_id = settings.ALLERTALOM_CHAT_ID
+    chat_id = settings.TELEGRAM_ALLERTALOM_CHAT_ID
     if not chat_id:
-        logger.warning("ALLERTALOM_CHAT_ID not configured, skipping allerta check")
+        logger.warning(
+            "TELEGRAM_ALLERTALOM_CHAT_ID not configured, skipping allerta check"
+        )
         return
 
     categories = context.job.data["categories"]

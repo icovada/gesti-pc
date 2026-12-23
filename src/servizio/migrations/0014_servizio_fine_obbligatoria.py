@@ -4,15 +4,14 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('servizio', '0013_incarico_timbratura_fkincarico'),
+        ("servizio", "0013_incarico_timbratura_fkincarico"),
     ]
 
     operations = [
         migrations.AlterField(
-            model_name='servizio',
-            name='data_ora_fine',
+            model_name="servizio",
+            name="data_ora_fine",
             field=models.DateTimeField(null=True),
         ),
     ]

@@ -4,14 +4,17 @@ from django.db import migrations
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('servizio', '0016_alter_servizio_options_alter_timbratura_options'),
+        ("servizio", "0016_alter_servizio_options_alter_timbratura_options"),
     ]
 
     operations = [
         migrations.AlterModelOptions(
-            name='servizio',
-            options={'ordering': ['-data_ora'], 'verbose_name': 'Servizio', 'verbose_name_plural': 'Servizi'},
+            name="servizio",
+            options={
+                "ordering": ["-data_ora"],
+                "verbose_name": "Servizio",
+                "verbose_name_plural": "Servizi",
+            },
         ),
     ]

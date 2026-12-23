@@ -174,7 +174,7 @@ AllertaLOM weather-alert checks (per-category polling; see `src/tg_bot/allertalo
 
 **AllertaLOM weather alerts** (`src/tg_bot/allertalom.py`): the `check_allerte` job polls the
 Regione Lombardia AllertaLOM portal (XML endpoint) for the configured comune and posts a
-message to `ALLERTALOM_CHAT_ID` (default: the survey chat) when an alert appears, escalates, improves, or clears (giallo/
+message to `TELEGRAM_ALLERTALOM_CHAT_ID` (default: the survey chat) when an alert appears, escalates, improves, or clears (giallo/
 arancione/rosso). Polling categories and their intervals are set via `ALLERTALOM_MONITOR`;
 last-notified levels are stored in `AllertaMeteoStato` to avoid duplicate messages.
 
@@ -278,7 +278,7 @@ requires the `servizio.view_report_ore` permission; Chart.js charts, per-volunte
 | `ALLERTALOM_MONITOR` | `cat:seconds` pairs, comma-separated (default `7:600,9:600,10:600,3:3600,8:3600`); empty disables the feature. Categories: 7=temporali, 9=idrogeologico, 10=idraulico, 8=vento forte, 2=neve, 3=incendi boschivi |
 | `ALLERTALOM_HORIZON_HOURS` | Look-ahead window for an "active" alert (default `24`) |
 | `ALLERTALOM_MIN_LEVEL` | Minimum level that triggers a notification (default `1`=giallo) |
-| `ALLERTALOM_CHAT_ID` | Chat for weather alerts; empty (default) uses `TELEGRAM_SURVEY_CHAT_ID` |
+| `TELEGRAM_ALLERTALOM_CHAT_ID` | Chat for weather alerts; empty (default) uses `TELEGRAM_SURVEY_CHAT_ID` |
 | `ALLERTALOM_THREAD_ID` | Forum topic ID for weather alerts; empty (default) posts to the main "General" topic |
 | `MAGAZZINO_PRESTITO_GIORNI` | Days after which an open loan is reported to the magazzinieri (default `14`) |
 | `MAGAZZINO_PREAVVISO_SCADENZA_GIORNI` | Days before a giacenza's `scadenza` that it counts as expiring (default `30`) |

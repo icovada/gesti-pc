@@ -4,18 +4,28 @@ from django.db import migrations
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('servizio', '0015_servizio_poll_send_date'),
+        ("servizio", "0015_servizio_poll_send_date"),
     ]
 
     operations = [
         migrations.AlterModelOptions(
-            name='servizio',
-            options={'ordering': ['data_ora'], 'verbose_name': 'Servizio', 'verbose_name_plural': 'Servizi'},
+            name="servizio",
+            options={
+                "ordering": ["data_ora"],
+                "verbose_name": "Servizio",
+                "verbose_name_plural": "Servizi",
+            },
         ),
         migrations.AlterModelOptions(
-            name='timbratura',
-            options={'ordering': ['fkservizio__data_ora', '-clock_in'], 'permissions': [('view_report_ore', 'Può vedere il report ore dei volontari')], 'verbose_name': 'Registrazione Ore', 'verbose_name_plural': 'Registrazioni Ore'},
+            name="timbratura",
+            options={
+                "ordering": ["fkservizio__data_ora", "-clock_in"],
+                "permissions": [
+                    ("view_report_ore", "Può vedere il report ore dei volontari")
+                ],
+                "verbose_name": "Registrazione Ore",
+                "verbose_name_plural": "Registrazioni Ore",
+            },
         ),
     ]
